@@ -1,0 +1,28 @@
+[project]
+name = "rondo-rl"
+version = "0.1.0"
+description = "A rondo for agent RL: PyTRIO trains real harnesses, and the theme returns with every rollout."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pytrio>=0.2.10",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "httpx>=0.28.1",
+    "pyyaml>=6.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[tool.uv]
+# This repo is a collection of scripts to read and run, not an installable package.
+# Sampling and training are done entirely through the PyTRIO SDK.
+package = false
+
+[tool.pytest.ini_options]
+# `src/` holds the importable directories `pytrio_shim` and `rondo`.
+pythonpath = ["src"]
