@@ -17,7 +17,7 @@ Rondo 是回旋曲，主旋律会一次次回来。我希望模型也能这样�
 ## 架构图
 
 <p align="center">
-  <img src="assets/architecture.svg" width="80%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="Rondo-RL 训练架构：本地并发运行 harness，将模型轨迹和测试得分合成训练样本，由 PyTRIO 更新策略供下一轮采样。">
+  <img src="assets/architecture.svg" width="80%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="Rondo-RL 的 harness 训练循环。Codex 在 Docker 中修改代码，Rondo 记录模型请求并测试补丁，PyTRIO 用训练样本更新 LoRA 权重，供下一轮 rollout 采样。图下方比较 Rondo-RL、verl 和 AReaL 核心包的 Python 行数。">
 </p>
 
 ## 目录结构

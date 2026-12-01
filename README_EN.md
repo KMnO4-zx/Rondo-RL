@@ -17,7 +17,7 @@ The training example is [SWE-Gym](examples/swegym_grpo/README.md) (in Chinese). 
 ## Architecture
 
 <p align="center">
-  <img src="assets/architecture-en.svg" width="80%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="One Rondo-RL training step. The host runs harness sessions in parallel and combines their model traces and test scores into training samples. PyTRIO updates the policy for the next rollout.">
+  <img src="assets/architecture-en.svg" width="80%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="The Rondo-RL harness training loop. Codex edits code in Docker, Rondo records model calls and tests the patch, and PyTRIO updates the LoRA weights for the next rollout. The figure also compares Python line counts for the Rondo-RL, verl and AReaL packages.">
 </p>
 
 ## Repository layout
