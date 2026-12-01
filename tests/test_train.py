@@ -132,7 +132,7 @@ def stub_rollout(monkeypatch, rewards: list[float]) -> list[int]:
     """把 rollout.run 和 serve 换成不碰 docker、不占端口的替身。返回它记下的跑过的 step。"""
     steps = []
 
-    async def fake_run(cfg, shim, step, out_dir, position=0):
+    async def fake_run(cfg, shim, step, out_dir, position=0, picked=None):
         out_dir.mkdir(parents=True)
         steps.append(step)
         return [session(reward, [4, 5]) for reward in rewards]
@@ -192,7 +192,7 @@ async def test_ctrl_c_marks_the_experiment_aborted_cancels_the_main_task_and_let
     monkeypatch.setattr(train, "serve", lambda shim, port=9000: None)
     entered, cleaning, cleaned = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def hanging(cfg, shim, step, out_dir, position=0):
+    async def hanging(cfg, shim, step, out_dir, position=0, picked=None):
         entered.set()
         try:
             await asyncio.Event().wait()

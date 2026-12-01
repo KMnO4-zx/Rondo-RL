@@ -15,6 +15,7 @@
 import argparse
 import asyncio
 import json
+import random
 import signal
 import sys
 import time
@@ -51,13 +52,23 @@ def report(bar, line: str) -> None:
 
 
 async def loop(cfg, trainer, shim: Shim, run, run_dir: Path, first_step: int) -> None:
-    """从 first_step 训到 cfg.steps。外层进度条按 step 走，rollout 的进度条在它下面一层。"""
+    """从 first_step 训到 cfg.steps。外层进度条按 step 走，rollout 的进度条在它下面一层。
+    任务按 epoch 走：每个 epoch 把全部题洗牌一次，每步顺序切 tasks_per_step 道，一轮里每题恰好训一次、不重不漏。"""
     bar = tqdm(total=cfg.steps, initial=first_step, position=0, dynamic_ncols=True, desc="train")
+    base = list(cfg.tasks)
+    per_epoch = max(1, len(base) // cfg.tasks_per_step)
+    order, ordered_epoch = [], -1
     for step in range(first_step, cfg.steps):
+        epoch, idx = divmod(step, per_epoch)
+        if epoch != ordered_epoch:
+            order = list(base)
+            random.Random(epoch).shuffle(order)  # 种子=epoch 号：同一轮顺序固定，续训能复现同一顺序
+            ordered_epoch = epoch
+        picked = order[idx * cfg.tasks_per_step:(idx + 1) * cfg.tasks_per_step]
         clock = time.time()
         shim.sampler = await trainer.save_weights_and_get_sampling_client_async()
         synced = time.time()
-        sessions = await rollout.run(cfg, shim, step, run_dir / f"step-{step:04d}", position=1)
+        sessions = await rollout.run(cfg, shim, step, run_dir / f"step-{step:04d}", position=1, picked=picked)
         rolled = time.time()
         data, metrics = trajectory.build(sessions, len(shim.tokenizer))
         remote = {}

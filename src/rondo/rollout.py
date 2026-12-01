@@ -106,11 +106,13 @@ async def session(item: dict, cfg, shim: Shim, out_dir: Path, semaphore) -> dict
         return result
 
 
-async def run(cfg, shim: Shim, step: int, out_dir: Path, position: int = 0) -> list[dict]:
-    """一步的 rollout：抽 tasks_per_step 道题，每道题 sessions_per_task 个 session。返回每个 session 一条的结果。"""
+async def run(cfg, shim: Shim, step: int, out_dir: Path, position: int = 0, picked: list[dict] | None = None) -> list[dict]:
+    """一步的 rollout：tasks_per_step 道题，每道题 sessions_per_task 个 session。返回每个 session 一条的结果。
+    picked 给定就用给定的题（训练按打乱顺序每步切一块）；不给就随机抽（standalone rollout / 评测）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     tag = uuid.uuid4().hex[:6]  # 容器名在全机器上不能重复：每次 rollout 一个标记
-    picked = random.sample(cfg.tasks, cfg.tasks_per_step)
+    if picked is None:
+        picked = random.sample(cfg.tasks, cfg.tasks_per_step)
     plan = [  # 容器名都带 rondo- 前缀：进程被 kill -9 之后，残留的容器可以按这个名字找出来清掉
         {"sid": f"rondo-{tag}-{step:04d}-{ti:02d}-{k:02d}", "task": task, "harness": cfg.harness}
         for ti, task in enumerate(picked)
