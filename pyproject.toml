@@ -10,6 +10,8 @@ dependencies = [
     "uvicorn>=0.30.0",
     "httpx>=0.28.1",
     "pyyaml>=6.0",
+    "tqdm>=4.70.1",
+    "swanlab>=0.10.6",
 ]
 
 [dependency-groups]
@@ -25,4 +27,6 @@ package = false
 
 [tool.pytest.ini_options]
 # `src/` holds the importable directories `pytrio_shim` and `rondo`.
-pythonpath = ["src"]
+pythonpath = ["src", "tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

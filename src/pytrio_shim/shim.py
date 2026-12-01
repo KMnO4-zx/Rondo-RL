@@ -1,0 +1,202 @@
+"""shim：把 PyTRIO 上的模型变成三种 API 的端点。
+
+一个请求的路：前端 parse_request → render_prompt → PyTRIO sample_async → 前端 format_*（合成流式 SSE）。
+每次请求的 prompt / response 的 token 和 logprobs 记在 Session 里，rollout 结束后交给 trajectory.py。
+"""
+
+import asyncio
+import threading
+import time
+from dataclasses import dataclass, field
+from uuid import uuid4
+
+import pytrio as trio
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import StreamingResponse
+
+from pytrio_shim import anthropic, chat, responses, template
+
+FRONTENDS = {"/v1/messages": anthropic, "/v1/responses": responses, "/v1/chat/completions": chat}
+SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
+PING_SECONDS = 15  # 采样期间每隔这么久发一个保活事件，harness 不会以为连接死了
+
+
+@dataclass
+class Session:
+    """一次 rollout 里的一个 session（一个 harness 进程）。"""
+
+    id: str
+    requests: list[dict] = field(default_factory=list)  # 每次模型请求一条
+    memo: dict[str, str] = field(default_factory=dict)  # 工具调用 id → 采样时的原文
+    limited: bool = False  # 被 max_turns 拦下过。rollout 靠它认出"撞上轮数上限"，不看 harness 的退出码
+
+
+@dataclass
+class Shim:
+    sampler: object  # trio.SamplingClient；train.py 每一步换成带最新权重的
+    tokenizer: object
+    model: str  # PyTRIO 上的模型名
+    max_tokens: int = 8192
+    temperature: float = 1.0
+    top_p: float = 1.0
+    max_turns: int = 50  # 每个 session 最多请求这么多次
+    guest: bool = False  # 单独运行时用：没登记过的 session 也接待
+    keep_requests: bool = False  # 把请求体也记进 Session（占内存；只 rollout 看轨迹时用）
+    sessions: dict[str, Session] = field(default_factory=dict)
+    on_request: object = None  # 可选：每次请求结束时调用它，传入这条记录
+
+    def __post_init__(self):
+        self.params = trio.SamplingParams(
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
+            top_p=self.top_p,
+            stop=[template.IM_END],
+        )
+
+    def open(self, sid: str) -> Session:
+        self.sessions[sid] = Session(sid)
+        return self.sessions[sid]
+
+    def close(self, sid: str) -> list[dict]:
+        """session 结束：取走它的请求记录。"""
+        return self.sessions.pop(sid).requests
+
+    def session(self, request: Request) -> Session:
+        """API key 就是 session id：x-api-key（Anthropic SDK）或 Authorization: Bearer（OpenAI 风格）。"""
+        sid = request.headers.get("x-api-key") or request.headers.get(
+            "authorization", ""
+        ).removeprefix("Bearer ")
+        if self.guest:
+            return self.sessions.setdefault(sid, Session(sid))
+        if sid not in self.sessions:
+            raise HTTPException(401, f"unknown session {sid!r}")
+        return self.sessions[sid]
+
+    async def sample(self, session: Session, prompt: list[int], api, body: dict) -> dict:
+        """PyTRIO 采样 → 这条请求的回复；同时把 prompt / response 的 token 和 logprobs 记下来。"""
+        start = time.time()
+        response = await self.sampler.sample_async(
+            trio.ModelInput.from_ints(prompt), sampling_params=self.params
+        )
+        seq = response.sequences[0]
+        text = self.tokenizer.decode(seq.tokens).split("<|im_end|>")[0]
+        content, calls = template.parse_tool_calls(text)
+        for call in calls:
+            call["id"] = f"call_{uuid4().hex[:24]}"
+        session.memo.update({call["id"]: call["raw"] for call in calls})
+        session.requests.append(
+            {
+                "api": api.__name__.rsplit(".", 1)[-1],
+                "turn": len(session.requests) + 1,
+                "prompt_tokens": prompt,
+                "response_tokens": seq.tokens,
+                "logprobs": seq.logprobs,
+                "stop_reason": seq.stop_reason,
+                "text": text,
+                "tool_calls": calls,
+                "seconds": round(time.time() - start, 2),
+            }
+            | ({"body": body} if self.keep_requests else {})
+        )
+        if self.on_request:
+            self.on_request(session.requests[-1])
+        return {
+            "text": content,
+            "calls": calls,
+            "output_tokens": len(seq.tokens),
+            "finish": "stop" if seq.stop_reason == "stop" else "length",
+        }
+
+    async def handle(self, api, request: Request) -> StreamingResponse:
+        session = self.session(request)
+        if len(session.requests) >= self.max_turns:
+            session.limited = True
+            raise HTTPException(
+                400, f"session {session.id} reached the turn limit ({self.max_turns})"
+            )
+        body = await request.json()
+        # 上一轮采样出来的 token 原样留在这一轮 prompt 的开头（harness 没改写历史的话），见 render_prompt
+        prompt = template.render_prompt(
+            self.tokenizer,
+            *api.parse_request(body),
+            session.memo,
+            session.requests[-1] if session.requests else None,
+        )
+        reply = {
+            "id": uuid4().hex[:24],
+            "created": int(time.time()),
+            "input_tokens": len(prompt),
+        }
+        task = asyncio.create_task(self.sample(session, prompt, api, body))
+        return StreamingResponse(
+            self.stream(api, reply, body["model"], task),
+            media_type="text/event-stream",
+            headers=SSE_HEADERS,
+        )
+
+    @staticmethod
+    async def stream(api, reply: dict, model: str, task) -> None:
+        """合成流式：响应头和首事件立刻发出去保活，采样结束后一次性回放其余事件。"""
+        yield api.sse(api.format_start(reply, model))
+        while not task.done():
+            _, pending = await asyncio.wait({task}, timeout=PING_SECONDS)
+            if pending:
+                yield api.PING
+        reply.update(await task)
+        for event in api.format_response(reply, model):
+            yield api.sse(event)
+        if api.TAIL:
+            yield api.TAIL
+
+
+def create_app(shim: Shim) -> FastAPI:
+    app = FastAPI(title="pytrio_shim")
+
+    def route(frontend):
+        async def handler(request: Request):
+            return await shim.handle(frontend, request)
+
+        return handler
+
+    for path, frontend in FRONTENDS.items():
+        app.post(path)(route(frontend))
+
+    @app.post("/v1/messages/count_tokens")
+    async def count_tokens(request: Request):
+        # Claude Code 用它判断该不该压缩上下文。用的就是模型自己的 tokenizer，数出来是准的。
+        session = shim.session(request)
+        prompt = template.render_prompt(
+            shim.tokenizer, *anthropic.parse_request(await request.json()), session.memo
+        )  # 只数个数：整段按规范分词数，不走 render_prompt 里回放采样 token 的那条路
+        return {"input_tokens": len(prompt)}
+
+    @app.get("/v1/models")
+    async def models():
+        return {
+            "object": "list",
+            "data": [{"id": shim.model, "object": "model", "type": "model", "owned_by": "pytrio"}],
+            "has_more": False,
+        }
+
+    @app.get("/health")
+    async def health():
+        return {
+            "status": "ok",
+            "sessions": len(shim.sessions),
+            "requests": sum(len(s.requests) for s in shim.sessions.values()),
+        }
+
+    return app
+
+
+def serve(shim: Shim, port: int = 9000) -> uvicorn.Server:
+    """在后台线程里启动 shim（和训练循环不在一个事件循环里）。端口被占时 uvicorn 报错后退出。"""
+    config = uvicorn.Config(create_app(shim), host="0.0.0.0", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    threading.Thread(
+        target=server.run, kwargs={"sockets": [config.bind_socket()]}, daemon=True
+    ).start()
+    while not server.started:
+        time.sleep(0.05)
+    return server

@@ -1,0 +1,39 @@
+"""TrainConfig：一份 config.yaml 就是一次实验的全部参数。"""
+
+import runpy
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+MODEL = "Qwen/Qwen3.5-4B:peft:256k"  # PyTRIO 上的模型；harness 看到的模型名只是标签
+
+
+@dataclass
+class TrainConfig:
+    path: Path  # 这份 config.yaml
+    harness: str  # rondo.harness.RECIPES 里的一个
+    tasks: list[dict]  # 任务列表；reward 的定义在每个任务的 test 里
+    steps: int
+    tasks_per_step: int  # 每步抽几道题
+    sessions_per_task: int  # 每道题几个 session，也就是 GRPO 的组大小
+    concurrency: int  # 同时最多跑几个 session（PyTRIO 的在途请求上限也设成这个数，SDK 默认 16）
+    max_turns: int  # 每个 session 最多请求模型这么多次，shim 执行
+    max_tokens: int  # 每次回复最多生成多少 token
+    temperature: float
+    top_p: float
+    timeout: int  # 一个 session 最多跑多少秒，超时杀掉
+    eval_timeout: int  # 评分最多跑多少秒
+    lr: float
+    save_every: int  # 每隔多少 step 存一次档（最后一步一定存），0 表示只在最后一步存
+    resume: str | None  # 上次的 runs/<时间> 目录：从这里接着训
+    swanlab: dict  # 原样展开成 swanlab.init 的关键字参数
+
+
+def load(path) -> TrainConfig:
+    """读一份 config.yaml。tasks 指向例子目录里的一个 .py 文件，取它的 tasks 列表。"""
+    path = Path(path).resolve()
+    cfg = yaml.safe_load(path.read_text())
+    cfg["path"] = path
+    cfg["tasks"] = runpy.run_path(str(path.parent / cfg["tasks"]))["tasks"]
+    return TrainConfig(**cfg)

@@ -1,0 +1,26 @@
+# 冒烟：让 harness 在容器里完成一个小任务，只看流程通不通。
+# 每个键的含义见 src/rondo/config.py；路径都相对本目录。
+
+harness: claude_code # claude_code / codex / pi / opencode / dsh
+tasks: tasks.py
+
+steps: 4 # 训练多少步
+tasks_per_step: 1 # 每步抽几道题
+sessions_per_task: 4 # 每道题几个 session（GRPO 的组大小）
+concurrency: 4 # 同时最多跑几个 session
+
+max_turns: 20 # 每个 session 最多请求模型这么多次
+max_tokens: 8192 # 每次回复最多生成多少 token
+temperature: 1.0
+top_p: 1.0
+timeout: 600 # 一个 session 最多跑多少秒
+eval_timeout: 300 # 评分最多跑多少秒
+
+lr: 4.0e-5 # LoRA + Adam 下的量级，和 swegym_grpo 一样
+save_every: 1 # 每隔多少 step 存一次档；0 表示只在最后一步存
+resume: null # 填上次的 runs/<时间> 目录就从断点接着训
+
+swanlab: # 原样展开成 swanlab.init 的关键字参数；不想上传就把 mode 改成 offline（先存本地）或 disabled
+  project: rondo-rl
+  name: smoke
+  mode: online
