@@ -1,0 +1,144 @@
+"""harness.py 的配方脚本和 config.py。脚本真的能跑通，由 test_rollout.py 里的假 harness 验证。"""
+
+import json
+import re
+import shlex
+import subprocess
+import tomllib
+from itertools import islice
+from pathlib import Path
+
+import pytest
+
+from rondo import config, harness
+
+ROOT = Path(__file__).parents[1]
+SID = "a1b2c3-0000-00-00"
+NASTY = 'Fix "this" `now`; $(rm -rf /) \n第二行 \\ 100%\n'  # 任务里的引号、反引号、美元、换行都要原样传到
+TASK = {"instruction": NASTY, "repo": "/work", "setup": "mkdir -p /work"}
+BIN = {"claude_code": "claude", "codex": "codex", "pi": "pi", "opencode": "bash", "dsh": "bash"}
+HOME = f"/home/rondo/{SID}"
+FILES = {
+    "claude_code": [],
+    "codex": ["codex/config.toml"],
+    "pi": [".pi/agent/models.json"],
+    "opencode": [
+        ".config/opencode/opencode.json",
+        ".config/opencode/node_modules/.keep",
+        ".config/opencode/package-lock.json",
+    ],
+    "dsh": ["dsh/cordis.patch.yml"],
+}
+# session id 是交给 harness 的 API key：Claude Code、Codex、OpenCode、DeepSeek Harness 从环境变量读，pi 从配置文件读
+KEY = {
+    "claude_code": f"export ANTHROPIC_API_KEY={SID}",
+    "codex": f"export RONDO_API_KEY={SID}",
+    "pi": f'"apiKey": "{SID}"',
+    "opencode": f"export RONDO_API_KEY={SID}",
+    "dsh": f"export RONDO_API_KEY={SID}",
+}
+
+
+@pytest.mark.parametrize("name", list(harness.RECIPES))
+def test_script_sets_up_the_recipe_and_passes_the_task_verbatim(name):
+    text = harness.script(name, SID, TASK)
+    subprocess.run(["bash", "-n"], input=text, text=True, check=True)  # 是合法的 bash
+
+    lines = text.splitlines()
+    assert lines[0] == "export PATH=/opt/rondo/node/bin:/opt/rondo/node_modules/.bin:$PATH"
+    at = lines.index("mkdir -p /work")  # setup → 工作目录 → harness，顺序不变
+    assert lines[at + 1] == "cd /work"
+    command = "\n".join(lines[at + 2 :])
+    assert shlex.split(command)[0] == BIN[name]
+    assert shlex.split(command)[-1] == NASTY  # 任务是最后一个参数，一个字符都没变
+
+    # 配置文件写在 session 私有目录里，内容是合法的 JSON / TOML，指向 shim；key 就是 session id
+    files = dict(re.findall(r"cat > (\S+) <<'RONDO'\n(.*?)\nRONDO", text, re.S))
+    assert [path.removeprefix(f"{HOME}/") for path in files] == FILES[name]
+    for path, content in islice(files.items(), 1):  # 每个配方的第一个文件是配置文件；opencode 另有两个占位文件
+        (tomllib.loads if path.endswith(".toml") else json.loads)(content)
+        assert harness.SHIM in content
+    assert KEY[name] in text
+
+
+def test_recipes_pin_the_harness_down():
+    home = HOME
+    env, files, _ = harness.claude_code(SID, home, "t")
+    assert env["ANTHROPIC_API_KEY"] == SID and env["ANTHROPIC_BASE_URL"] == harness.SHIM
+    assert env["IS_SANDBOX"] == "1" and env["CLAUDE_CONFIG_DIR"] == f"{home}/claude"
+
+    env, files, command = harness.codex(SID, home, "t")
+    codex = tomllib.loads(files[f"{home}/codex/config.toml"])
+    provider = codex["model_providers"]["rondo"]
+    assert (codex["model_provider"], provider["wire_api"], provider["env_key"]) == ("rondo", "responses", "RONDO_API_KEY")
+    assert provider["base_url"] == f"{harness.SHIM}/v1" and env == {"CODEX_HOME": f"{home}/codex", "RONDO_API_KEY": SID}
+    assert command[-2:] == ["--", "t"] and "--json" in command
+
+    env, files, command = harness.pi(SID, home, "t")
+    provider = json.loads(files[f"{home}/.pi/agent/models.json"])["providers"]["rondo"]
+    assert (env["HOME"], env["PI_OFFLINE"]) == (home, "1")
+    assert (provider["baseUrl"], provider["apiKey"], provider["api"]) == (f"{harness.SHIM}/v1", SID, "openai-completions")
+    assert command[-3:] == ["--model", harness.MODEL, "t"]
+
+    env, files, command = harness.opencode(SID, home, "t")
+    opencode = json.loads(files[f"{home}/.config/opencode/opencode.json"])
+    provider = opencode["provider"]["rondo"]
+    assert (env["HOME"], env["RONDO_API_KEY"], env["OPENCODE_DISABLE_MODELS_FETCH"]) == (home, SID, "true")
+    assert (opencode["model"], provider["npm"]) == (f"rondo/{harness.MODEL}", "@ai-sdk/openai-compatible")
+    assert (provider["options"]["baseURL"], provider["options"]["apiKey"]) == (f"{harness.SHIM}/v1", "{env:RONDO_API_KEY}")
+    assert opencode["permission"]["task"] == "deny" and opencode["compaction"] == {"auto": False, "prune": False}
+    assert opencode["agent"]["title"] == {"disable": True}
+    # 让 OpenCode 以为插件包已经装好、不用再联网 npm install 的两个占位文件；写的版本就是 pin 的那个
+    pinned = json.loads((harness.HARNESSES / "package.json").read_text())["dependencies"]["opencode-linux-x64"]
+    assert harness.OPENCODE == pinned
+    assert files[f"{home}/.config/opencode/node_modules/.keep"] == ""
+    assert json.loads(files[f"{home}/.config/opencode/package-lock.json"]) == {
+        "packages": {"": {"dependencies": {"@opencode-ai/plugin": pinned}}}
+    }
+    # ripgrep 指向挂进来的那一份；任务经 stdin 传给 opencode，它在命令行上还是最后一个参数
+    assert command[:2] == ["bash", "-c"] and command[-2:] == ["rondo", "t"]
+    assert command[2] == (
+        f"mkdir -p {home}/.cache/opencode/bin && ln -s {harness.MOUNT}/ripgrep/rg {home}/.cache/opencode/bin/rg\n"
+        f'printf %s "$1" | exec opencode run --format json --model rondo/{harness.MODEL}'
+    )
+
+    env, files, command = harness.dsh(SID, home, "t")
+    patch = {row["id"]: row for row in json.loads(files[f"{home}/dsh/cordis.patch.yml"])}
+    provider = patch["llm-pi-ai"]["config"]["providers"]["rondo"]
+    assert env == {"DSH_HOME": f"{home}/dsh", "RONDO_API_KEY": SID, "DSH_TELEMETRY_DISABLED": "1"}
+    assert (provider["api"], provider["apiKeyEnv"], provider["baseURL"]) == ("openai-completions", "RONDO_API_KEY", f"{harness.SHIM}/v1")
+    assert provider["compat"] == {
+        "supportsDeveloperRole": False,
+        "supportsReasoningEffort": False,
+        "maxTokensField": "max_tokens",
+    }
+    assert provider["models"] == [{"id": harness.MODEL, "contextWindow": 262144, "maxTokens": 8192}]
+    assert patch["agent-default-model"]["config"] == {"provider": "rondo", "model": harness.MODEL}
+    # 精简模式：起标题的那次额外请求、子 agent、联网、skills 都关掉；自动压缩也关掉
+    assert patch["session-title-llm"] == {"id": "session-title-llm", "disabled": True}
+    assert patch["compaction-basic"] == {"id": "compaction-basic", "config": {"auto": False}}
+    # dsh 要 Node 24：PATH 最前面换成 node24/。沙箱、审批全关；任务经 stdin 传，命令行上还是最后一个参数
+    assert command[:2] == ["bash", "-c"] and command[-2:] == ["rondo", "t"]
+    assert command[2] == (
+        f"export PATH={harness.MOUNT}/node24/bin:$PATH\n"
+        'printf %s "$1" | exec dsh headless --json --permission-mode danger-full-access --approval-policy never -'
+    )
+
+
+def test_config_loads_the_tasks_from_the_example():
+    cfg = config.load(ROOT / "examples/smoke/config.yaml")
+    assert cfg.path == ROOT / "examples/smoke/config.yaml"
+    assert [task["id"] for task in cfg.tasks] == ["hello"]
+    assert (cfg.harness, cfg.tasks_per_step, cfg.sessions_per_task, cfg.swanlab["mode"]) == ("claude_code", 1, 4, "online")
+
+
+def test_config_keys_must_match_trainconfig(tmp_path):
+    """多了键、少了键都直接报错：配置里的每一项都有着落。"""
+    (tmp_path / "tasks.py").write_text("tasks = []\n")
+    text = (ROOT / "examples/smoke/config.yaml").read_text()
+    (tmp_path / "extra.yaml").write_text(text + "surprise: 1\n")
+    (tmp_path / "missing.yaml").write_text("".join(line for line in text.splitlines(keepends=True) if not line.startswith("lr:")))
+    with pytest.raises(TypeError, match="surprise"):
+        config.load(tmp_path / "extra.yaml")
+    with pytest.raises(TypeError, match="lr"):
+        config.load(tmp_path / "missing.yaml")

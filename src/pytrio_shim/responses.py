@@ -1,0 +1,137 @@
+"""OpenAI Responses 前端（Codex）：POST /v1/responses。"""
+
+import json
+
+from pytrio_shim.template import text_of
+
+TAIL = ""
+
+
+def parse_request(body):
+    """请求 → (messages, tools)。input 里的 message / function_call / function_call_output 各归各位；
+    reasoning 项丢弃。"""
+    messages = []
+    if body.get("instructions"):
+        messages.append({"role": "system", "content": body["instructions"]})
+    items = body["input"]
+    if isinstance(items, str):
+        items = [{"type": "message", "role": "user", "content": items}]
+    for item in items:
+        kind = item["type"]
+        if kind == "message":
+            # developer / system 消息在模板里只能放开头，一律当 user 消息
+            role = "user" if item["role"] in ("developer", "system") else item["role"]
+            text = text_of(item["content"])
+            if text or role != "assistant":
+                messages.append({"role": role, "content": text})
+        elif kind == "function_call":
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": item["call_id"],
+                            "name": item["name"],
+                            "arguments": item["arguments"],
+                        }
+                    ],
+                }
+            )
+        elif kind == "function_call_output":
+            messages.append({"role": "tool", "content": text_of(item["output"])})
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": t["name"],
+                "description": t.get("description", ""),
+                "parameters": t.get("parameters"),
+            },
+        }
+        for t in body.get("tools", [])
+        if t["type"] == "function"
+    ]
+    return merge_turns(messages), tools
+
+
+def merge_turns(messages) -> list[dict]:
+    """Responses 的历史把模型一轮拆成多项：一段话一个 message，每个工具调用一个 function_call。
+    紧挨着的 assistant 项（中间没有工具结果）都属于同一轮，合成一条 assistant 消息。"""
+    merged = []
+    for m in messages:
+        prev = merged[-1] if merged and merged[-1]["role"] == "assistant" else None
+        if prev and m["role"] == "assistant":
+            prev["tool_calls"] = prev.get("tool_calls", []) + m.get("tool_calls", [])
+        else:
+            merged.append(m)
+    return merged
+
+
+def sse(event) -> str:
+    return f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
+PING = ": ping\n\n"
+
+
+def format_start(reply, model) -> dict:
+    """SSE 的第一个事件：采样还没开始就可以发。"""
+    return {"type": "response.created", "response": _response(reply, model, [], None)}
+
+
+def format_response(reply, model) -> list[dict]:
+    """采样结束后回放的其余事件：一段话（一个 message 项）、每个工具调用一个 function_call 项、收尾。"""
+    output, events = [], []
+
+    def added(item):
+        events.append({"type": "response.output_item.added", "output_index": len(output), "item": item})
+
+    def done(item):
+        events.append({"type": "response.output_item.done", "output_index": len(output), "item": item})
+        output.append(item)
+
+    if reply["text"]:
+        i = len(output)
+        message = {"type": "message", "id": f"msg_{reply['id']}", "role": "assistant", "status": "in_progress", "content": []}
+        part = {"type": "output_text", "text": reply["text"], "annotations": []}
+        added(message)
+        events += [
+            {"type": "response.content_part.added", "output_index": i, "content_index": 0, "item_id": message["id"],
+             "part": {"type": "output_text", "text": "", "annotations": []}},
+            {"type": "response.output_text.delta", "output_index": i, "content_index": 0, "item_id": message["id"], "delta": reply["text"]},
+            {"type": "response.output_text.done", "output_index": i, "content_index": 0, "item_id": message["id"], "text": reply["text"]},
+            {"type": "response.content_part.done", "output_index": i, "content_index": 0, "item_id": message["id"], "part": part},
+        ]
+        done({**message, "status": "completed", "content": [part]})
+    for call in reply["calls"]:
+        i = len(output)
+        arguments = json.dumps(call["arguments"], ensure_ascii=False)
+        item = {"type": "function_call", "id": f"fc_{call['id']}", "call_id": call["id"], "name": call["name"], "arguments": "", "status": "in_progress"}
+        added(item)
+        events += [
+            {"type": "response.function_call_arguments.delta", "output_index": i, "item_id": item["id"], "delta": arguments},
+            {"type": "response.function_call_arguments.done", "output_index": i, "item_id": item["id"], "arguments": arguments},
+        ]
+        done({**item, "arguments": arguments, "status": "completed"})
+    events.append({"type": "response.completed", "response": _response(reply, model, output, True)})
+    return events
+
+
+def _response(reply, model, output, final):
+    usage = None
+    if final:
+        usage = {
+            "input_tokens": reply["input_tokens"],
+            "output_tokens": reply["output_tokens"],
+            "total_tokens": reply["input_tokens"] + reply["output_tokens"],
+        }
+    return {
+        "id": f"resp_{reply['id']}",
+        "object": "response",
+        "created_at": reply["created"],
+        "status": "completed" if final else "in_progress",
+        "model": model,
+        "output": output,
+        "usage": usage,
+    }

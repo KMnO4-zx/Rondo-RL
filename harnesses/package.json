@@ -1,0 +1,12 @@
+{
+  "name": "rondo-harnesses",
+  "private": true,
+  "description": "五个 harness 的版本 pin。本体、两份 Node 和 ripgrep（OpenCode 要用）由 `python -m rondo.harness` 下载到 node_modules/、node/、node24/ 和 ripgrep/，不进 git。",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.332",
+    "@openai/codex": "0.172.0",
+    "@mariozechner/pi-coding-agent": "0.73.1",
+    "opencode-linux-x64": "1.19.6",
+    "@deepseek-ai/dsh": "0.2.2-rc.5"
+  }
+}
