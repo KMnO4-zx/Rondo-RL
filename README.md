@@ -16,7 +16,9 @@ Rondo 是回旋曲，主旋律会一次次回来。我希望模型也能这样�
 
 ## 架构图
 
-![Rondo-RL 训练架构：本地并发运行 harness，将模型轨迹和测试得分合成训练样本，由 PyTRIO 更新策略供下一轮采样。](assets/architecture.svg)
+<p align="center">
+  <img src="assets/architecture.svg" width="80%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="Rondo-RL 训练架构：本地并发运行 harness，将模型轨迹和测试得分合成训练样本，由 PyTRIO 更新策略供下一轮采样。">
+</p>
 
 ## 目录结构
 
@@ -57,7 +59,7 @@ Rondo-RL/
 
 <div align=center style="margin-top: 30px;">
   <a href="https://github.com/KMnO4-zx/Rondo-RL/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=KMnO4-zx/Rondo-RL" />
+    <img src="https://contrib.rocks/image?repo=KMnO4-zx/Rondo-RL&amp;columns=12" />
   </a>
 </div>
 

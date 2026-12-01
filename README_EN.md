@@ -16,7 +16,9 @@ The training example is [SWE-Gym](examples/swegym_grpo/README.md) (in Chinese). 
 
 ## Architecture
 
-![One Rondo-RL training step. The host runs harness sessions in parallel and combines their model traces and test scores into training samples. PyTRIO updates the policy for the next rollout.](assets/architecture-en.svg)
+<p align="center">
+  <img src="assets/architecture-en.svg" width="80%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="One Rondo-RL training step. The host runs harness sessions in parallel and combines their model traces and test scores into training samples. PyTRIO updates the policy for the next rollout.">
+</p>
 
 ## Repository layout
 
@@ -57,7 +59,7 @@ Rondo-RL/
 
 <div align=center style="margin-top: 30px;">
   <a href="https://github.com/KMnO4-zx/Rondo-RL/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=KMnO4-zx/Rondo-RL" alt="Rondo-RL contributors" />
+    <img src="https://contrib.rocks/image?repo=KMnO4-zx/Rondo-RL&amp;columns=12" alt="Rondo-RL contributors" />
   </a>
 </div>
 
