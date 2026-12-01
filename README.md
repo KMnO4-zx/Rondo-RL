@@ -17,8 +17,16 @@ Rondo 是回旋曲，主旋律会一次次回来。我希望模型也能这样�
 ## 架构图
 
 <p align="center">
-  <img src="assets/architecture.svg" width="80%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="Rondo-RL 的 harness 训练循环。Codex 在 Docker 中修改代码，Rondo 记录模型请求并测试补丁，PyTRIO 用训练样本更新 LoRA 权重，供下一轮 rollout 采样。图下方比较 Rondo-RL、verl 和 AReaL 核心包的 Python 行数。">
+  <img src="assets/architecture.svg" width="90%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="Rondo-RL 的 harness 训练循环。Codex 在 Docker 中修改代码，Rondo 记录模型请求并测试补丁，PyTRIO 用训练样本更新 LoRA 权重，供下一轮 rollout 采样。图下方比较 Rondo-RL、verl 和 AReaL 核心包的 Python 行数。">
 </p>
+
+Rondo-RL 的核心代码只有 **1,577 行**，约为 verl 核心包（114,951 行）的 **1.37%**、AReaL 核心包（165,262 行）的 **0.95%**。行数包含注释和空行，外部 harness 的实现另计。接入新 harness 可以参考 `harness.py` 里已有的五个启动函数，修改补丁的评分规则可以从 `eval.py` 入手，两者都能沿用现有的训练循环。
+
+<p align="center">
+  <img src="assets/policy-update.svg" width="90%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="Rondo-RL 用 PyTRIO 采样时返回的逐 token 对数概率更新策略。verl 和 AReaL 可按配置复用采样值，或在训练端对同一批 token 重算近端策略的对数概率。">
+</p>
+
+harness 每次请求模型回复时，PyTRIO **一次采样**就返回生成的 token 和各自的对数概率（logprob）。Rondo-RL 直接把这些值写进 GRPO 训练样本。verl 的 Bypass 模式和 AReaL 的同步 PPO 也可以复用采样值。在解耦模式下重算近端策略的 logprob 时，训练端会对**同一批 token** 额外做一次无梯度前向，harness 无需重跑。[verl 模式说明](https://verl.readthedocs.io/en/latest/algo/rollout_corr.html#operating-mode-details) · [AReaL 的 PPO 实现](https://github.com/areal-project/AReaL/blob/f2cdd71b1f6ad7c37f453f3970622b4e368b0b60/areal/trainer/ppo/actor.py#L189-L212)
 
 ## 目录结构
 
@@ -59,7 +67,10 @@ Rondo-RL/
 
 <div align=center style="margin-top: 30px;">
   <a href="https://github.com/KMnO4-zx/Rondo-RL/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=KMnO4-zx/Rondo-RL&amp;columns=12" />
+    <picture>
+      <source srcset="https://contrib.rocks/image?repo=KMnO4-zx/Rondo-RL&amp;columns=12" type="image/svg+xml">
+      <img src="assets/contributors.svg" alt="Rondo-RL 贡献者" />
+    </picture>
   </a>
 </div>
 

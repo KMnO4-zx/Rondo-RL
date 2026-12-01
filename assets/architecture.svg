@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="670" viewBox="0 0 960 670" role="img" aria-labelledby="fig-title fig-desc" lang="zh-CN" xml:lang="zh-CN">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="710" viewBox="-20 -15 1000 710" role="img" aria-labelledby="fig-title fig-desc" lang="zh-CN" xml:lang="zh-CN">
   <title id="fig-title">Rondo-RL 的 harness 训练循环</title>
   <desc id="fig-desc">Codex 在独立的 Docker 容器中运行工具，经由 pytrio_shim 调用 PyTRIO 上的 Qwen3.5-4B。Rondo 记录每轮模型请求，运行测试为最终补丁打分，再将轨迹和 reward 整理为 Datum。PyTRIO 更新 LoRA 权重，供下一轮 rollout 采样。图底给出 Rondo-RL、verl 和 AReaL 三个项目核心包的 Python 行数，含注释和空行。</desc>
   <metadata>Rondo-RL · SWE-Gym training diagrams.
@@ -214,8 +214,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <marker id="tip-teal" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#207770" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" /></marker>
 <marker id="tip-coral" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#ad503a" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" /></marker>
 <marker id="tip-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#346fbf" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" /></marker>
+  <filter id="figure-shadow" filterUnits="userSpaceOnUse" x="-20" y="-15" width="1000" height="710" color-interpolation-filters="sRGB">
+    <feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#000" flood-opacity="0.2" />
+  </filter>
 </defs>
-  <rect width="960" height="670" fill="#fff" />
+  <rect width="960" height="670" fill="#fff" filter="url(#figure-shadow)" />
   <text x="46" y="53" fill="#191920" font-size="34" text-anchor="start">Rondo-RL 的 harness 训练循环</text>
   <text x="47" y="84" fill="#555665" font-size="16" text-anchor="start">以 SWE-Gym 为例，跟着一道题看模型如何改代码、拿到 reward，再带着更新后的权重开始下一轮 rollout。</text>
   <text x="46" y="133" fill="#191920" font-size="21" text-anchor="start">Docker 容器</text>

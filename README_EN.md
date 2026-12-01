@@ -17,8 +17,16 @@ The training example is [SWE-Gym](examples/swegym_grpo/README.md) (in Chinese). 
 ## Architecture
 
 <p align="center">
-  <img src="assets/architecture-en.svg" width="80%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="The Rondo-RL harness training loop. Codex edits code in Docker, Rondo records model calls and tests the patch, and PyTRIO updates the LoRA weights for the next rollout. The figure also compares Python line counts for the Rondo-RL, verl and AReaL packages.">
+  <img src="assets/architecture-en.svg" width="90%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="The Rondo-RL harness training loop. Codex edits code in Docker, Rondo records model calls and tests the patch, and PyTRIO updates the LoRA weights for the next rollout. The figure also compares Python line counts for the Rondo-RL, verl and AReaL packages.">
 </p>
+
+Rondo-RL’s core is just **1,577 lines of Python**, about **1.37%** of the line count of verl’s core package (114,951 lines) and **0.95%** of AReaL’s (165,262 lines). The counts include comments and blank lines, with external harness code counted separately. The five launch functions in `harness.py` show how to add a harness, and `eval.py` defines how patches are scored. You can change either part and reuse the existing training loop.
+
+<p align="center">
+  <img src="assets/policy-update-en.svg" width="90%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="Rondo-RL updates its policy using the per-token log probabilities PyTRIO returns during sampling. Depending on the configuration, verl and AReaL can reuse those values or have the trainer recompute log probabilities for the same tokens under the proximal policy.">
+</p>
+
+When a harness asks the model for a reply, PyTRIO returns the generated tokens and their log probabilities (logprobs) in **one sampling call**. Rondo-RL writes those values directly into its GRPO training samples. verl’s Bypass mode and AReaL’s synchronous PPO can also reuse rollout logprobs. When either framework recomputes logprobs under the proximal policy in decoupled mode, the trainer makes one extra forward pass over **the same tokens** with gradients disabled. The harness doesn’t need to run again. [verl’s operating modes](https://verl.readthedocs.io/en/latest/algo/rollout_corr.html#operating-mode-details) · [AReaL’s PPO implementation](https://github.com/areal-project/AReaL/blob/f2cdd71b1f6ad7c37f453f3970622b4e368b0b60/areal/trainer/ppo/actor.py#L189-L212)
 
 ## Repository layout
 
@@ -59,7 +67,10 @@ Rondo-RL/
 
 <div align=center style="margin-top: 30px;">
   <a href="https://github.com/KMnO4-zx/Rondo-RL/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=KMnO4-zx/Rondo-RL&amp;columns=12" alt="Rondo-RL contributors" />
+    <picture>
+      <source srcset="https://contrib.rocks/image?repo=KMnO4-zx/Rondo-RL&amp;columns=12" type="image/svg+xml">
+      <img src="assets/contributors.svg" alt="Rondo-RL contributors" />
+    </picture>
   </a>
 </div>
 
