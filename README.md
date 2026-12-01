@@ -4,6 +4,8 @@
 
 <h1 align="center">Rondo-RL</h1>
 
+<p align="center"><strong>简体中文</strong> · <a href="./README_EN.md" lang="en">English</a></p>
+
 看了 NVIDIA 的 [Polar](https://github.com/NVIDIA-NeMo/ProRL-Agent-Server) 之后，我用 [PyTRIO](https://docs.pytrio.com) 写了这个 harness RL 训练框架。它把 Codex、Claude Code、pi、OpenCode 和 DeepSeek Harness 接进同一个训练循环。[核心实现](src/) 共 **1,577 行 Python**，含注释和空行。
 
 Rondo 是回旋曲，主旋律会一次次回来。我希望模型也能这样训练，它通过 harness 在环境里做一轮轮 rollout，从获得的 reward 中学习，再带着更新后的策略回到环境里，争取下一次做得更好一点。
