@@ -57,6 +57,42 @@ Rondo-RL/
 └── tests/                     Offline unit tests and recorded API requests
 ```
 
+## Quick start
+
+This example trains Qwen3.5-4B to fix SWE-Gym bugs with Codex. On an x86_64 Linux host with glibc, install uv, Docker, Node.js 22, and npm. Check that your user account can run `docker ps`. The host runs the Codex containers and tests the patches. PyTRIO handles model sampling and training remotely.
+
+```bash
+git clone https://github.com/KMnO4-zx/Rondo-RL.git
+cd Rondo-RL
+uv sync --frozen
+uv run trio login
+uv run swanlab login  # For online tracking. Skip if you set swanlab.mode to offline.
+PYTHONPATH=src uv run python -m rondo.harness  # Download the harnesses (including Codex) and their runtimes
+```
+
+Run the preparation script from the repository root. By default, it writes 240 training tasks to `examples/swegym_grpo/tasks.jsonl` and pulls their Docker images. If you want to use your Docker Hub account, run `docker login` first.
+
+**For an 8-task trial**, add `--limit 8` to the command below. Copy `examples/swegym_grpo/config.yaml` to `quickstart.yaml` in the same directory. In the copy, set `tasks` to `tasks.py` and `steps` to `2`. Use `examples/swegym_grpo/quickstart.yaml` in the rollout and training commands below.
+
+```bash
+uv run --with "swegym @ git+https://github.com/SWE-Gym/SWE-Bench-Package.git@16dd480cce9b27bf111a362d280881c6def5d2a7" \
+  python examples/swegym_grpo/prepare.py
+```
+
+To see how the base model fixes bugs before training, you can run one round of rollouts. This command samples 4 tasks and runs 4 independent attempts per task, recording the traces and scores.
+
+```bash
+PYTHONPATH=src uv run python -m rondo.rollout examples/swegym_grpo/config.yaml --sessions 4
+```
+
+Start GRPO training with the command below. Rondo starts the gateway automatically. The default configuration uses 4 new tasks per step and 16 attempts per task, covering all 240 tasks in 60 steps.
+
+```bash
+PYTHONPATH=src uv run python -m rondo.train examples/swegym_grpo/config.yaml
+```
+
+After the first step, you can inspect the patches and test output in `runs/<timestamp>/step-0000/`. Each time Rondo saves a checkpoint, it records the weights URI in the run’s `checkpoints.jsonl` file. [Example configuration](examples/swegym_grpo/config.yaml) · [Hardware requirements and evaluation (in Chinese)](examples/swegym_grpo/README.md)
+
 ## 🙏 Acknowledgments
 
 ### Core team

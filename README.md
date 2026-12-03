@@ -57,6 +57,42 @@ Rondo-RL/
 └── tests/                     离线单测及真实请求样例
 ```
 
+## 快速开始
+
+下面用 SWE-Gym 训练 Qwen3.5-4B 在 Codex 里修 bug。准备一台 x86_64 Linux（glibc）机器，装好 uv、Docker、Node.js 22 和 npm，确认当前用户能运行 `docker ps`。本机负责跑 Codex 容器和补丁测试，模型采样和训练用 PyTRIO 的远端算力。
+
+```bash
+git clone https://github.com/KMnO4-zx/Rondo-RL.git
+cd Rondo-RL
+uv sync --frozen
+uv run trio login
+uv run swanlab login  # 默认在线记录训练曲线，swanlab.mode 设为 offline 时可跳过
+PYTHONPATH=src uv run python -m rondo.harness  # 下载 Codex 等 harness 和运行时
+```
+
+在仓库根目录运行准备脚本。默认会把 240 道训练题写入 `examples/swegym_grpo/tasks.jsonl`，并拉取对应的 Docker 镜像。用自己的 Docker Hub 账号拉镜像时，先运行 `docker login`。
+
+**只想先试 8 道题**，可以在下面的准备命令末尾加 `--limit 8`。把示例的 `config.yaml` 复制为同目录的 `quickstart.yaml`，将 `tasks` 改为 `tasks.py`、`steps` 改为 `2`，后面的 rollout 和训练命令都换用这份配置。
+
+```bash
+uv run --with "swegym @ git+https://github.com/SWE-Gym/SWE-Bench-Package.git@16dd480cce9b27bf111a362d280881c6def5d2a7" \
+  python examples/swegym_grpo/prepare.py
+```
+
+想先看看基座模型怎么修 bug，可以先跑一轮 rollout。这条命令抽 4 道题，每题独立尝试 4 次，只收集轨迹和评分。
+
+```bash
+PYTHONPATH=src uv run python -m rondo.rollout examples/swegym_grpo/config.yaml --sessions 4
+```
+
+正式训练用下面这条命令，Rondo 会自动启动网关。默认配置每步取 4 道新题，每题尝试 16 次，60 步刚好跑完 240 道题。
+
+```bash
+PYTHONPATH=src uv run python -m rondo.train examples/swegym_grpo/config.yaml
+```
+
+第一步跑完后，可以在 `runs/<运行时间>/step-0000/` 查看补丁和测试输出。保存检查点时，Rondo 会把权重地址写入这次运行的 `checkpoints.jsonl`。[示例配置](examples/swegym_grpo/config.yaml) · [机器配置与评测方法](examples/swegym_grpo/README.md)
+
 ## 🙏 致谢
 
 ### 核心成员

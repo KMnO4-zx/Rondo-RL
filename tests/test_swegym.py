@@ -188,13 +188,39 @@ def test_verify_mode_fails_loudly_when_a_gold_patch_does_not_score_one(gold, fak
     assert not any(fake_docker.iterdir())
 
 
-def test_config_loads_the_prepared_tasks(gold, tmp_path):
-    for name in ("config.yaml", "tasks.py"):
-        shutil.copy(EXAMPLE / name, tmp_path / name)
-    tasks = [prepare["task_of"](instance(gold) | {"instance_id": f"repo__name-{k}"}, spec(gold), "train") for k in (1, 2)]
-    (tmp_path / "tasks.jsonl").write_text("".join(json.dumps(task, ensure_ascii=False) + "\n" for task in tasks))
+def test_preparation_uses_the_server_training_pool_and_the_verified_validation_split():
+    included = prepare["included"]
+    assert not included({"repo": "Project-MONAI/MONAI", "instance_id": ID}, "train")
+    assert included({"repo": "getmoto/moto", "instance_id": "getmoto__moto-5200"}, "train")
+    assert included({"instance_id": "pydicom__pydicom-901"}, "validation")
+    assert not included({"instance_id": "pydicom__pydicom-1139"}, "validation")
 
-    cfg = config.load(tmp_path / "config.yaml")
+
+@pytest.fixture
+def example_config(tmp_path):
+    for name in ("config.yaml", "tasks_240.py", "tasks.py"):
+        shutil.copy(EXAMPLE / name, tmp_path / name)
+    return tmp_path / "config.yaml"
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["240", "legacy-293"])
+def test_config_loads_one_epoch_in_dataset_order(example_config, legacy):
+    tasks = [{"id": f"getmoto__moto-{k}", "repo": "/testbed"} for k in range(240)]
+    monai = [{"id": f"Project-MONAI__MONAI-{k}"} for k in range(53)]
+    rows = tasks[:100] + monai + tasks[100:] if legacy else tasks
+    example_config.with_name("tasks.jsonl").write_text("".join(json.dumps(task) + "\n" for task in rows))
+
+    cfg = config.load(example_config)
     assert cfg.tasks == tasks
-    assert (cfg.harness, cfg.tasks_per_step, cfg.sessions_per_task, cfg.concurrency) == ("codex", 4, 16, 16)
+    assert cfg.steps == 60 and cfg.steps * cfg.tasks_per_step == len(cfg.tasks)
+    assert (cfg.harness, cfg.tasks_per_step, cfg.sessions_per_task, cfg.concurrency, cfg.save_every) == ("codex", 4, 16, 32, 6)
     assert cfg.swanlab == {"project": "rondo-rl", "name": "swegym-grpo", "mode": "online"}
+
+
+@pytest.mark.parametrize("ids", [list(range(8)), [*range(239), 0]], ids=["smoke-8", "duplicate"])
+def test_full_config_rejects_incomplete_pools_before_training(example_config, ids):
+    tasks = [{"id": f"getmoto__moto-{k}"} for k in ids]
+    example_config.with_name("tasks.jsonl").write_text("".join(json.dumps(task) + "\n" for task in tasks))
+    with pytest.raises(ValueError, match="240 道不同的题"):
+        config.load(example_config)
+    assert runpy.run_path(str(example_config.with_name("tasks.py")))["tasks"] == tasks
