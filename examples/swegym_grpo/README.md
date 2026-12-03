@@ -9,6 +9,9 @@
 数据是 SWE-Gym：293 道 Python bug 修复题，来自 11 个开源仓库（moto、pandas、MONAI 等）。每道题配一个 Docker 镜像，
 里面是出题那个时刻的代码仓库和装好的环境。
 
+这次完整训练跳过了镜像较大的 MONAI（53 道），用了其余 10 个仓库的 **240 道题**。训练开始时打乱一次，每步顺序取 4 道，
+60 步正好把每道题做一组。每组 16 个独立 session，合计 3,840 次 rollout。
+
 流程很像让一个实习生修 bug：把 issue 原文给模型，让它通过 Codex 在镜像里读代码、改代码；改完之后，我们把它的改动
 取出来，打到一个全新的干净容器里，跑官方测试。测试全过记 1 分，否则 0 分。同一道题让模型做上十几个 session，
 GRPO 就从这些 session 的得分差异里学习。
@@ -19,7 +22,7 @@ GRPO 就从这些 session 的得分差异里学习。
 ## 需要什么机器
 
 模型不在你的机器上跑——采样、训练、存档都在 PyTRIO 的服务端，所以不需要 GPU。你的机器只负责跑容器和测试：
-Linux + Docker，再加一个 PyTRIO 账号。SwanLab 用来记训练曲线，不想上传可以关掉。
+x86_64 Linux + Docker，再加一个 PyTRIO 账号。SwanLab 用来记训练曲线，不想上传可以关掉。
 
 建议的服务器配置：**1 TB 硬盘、32 GB 内存**。
 
@@ -29,48 +32,23 @@ Linux + Docker，再加一个 PyTRIO 账号。SwanLab 用来记训练曲线，�
 内存不随题数涨，只看同时跑几个 session。实测并发 32 训练时占 6–7 GB，但容器不设内存上限，有一个容器曾自己冲到
 2.8 GB；而且评测通常基座和训练后两个一起跑，用量翻倍。32 GB 留足了余量。
 
-时间上有个参考：73 步的训练跑了 19.3 小时，一遍评测 40–47 分钟。
+这次服务器开了 32 个并发 session，60 步训练跑了 20 小时 16 分钟。
 
-## 训练结果
+## 240 道题训完 60 步，效果怎么样？
 
-我们在前 8 道 moto 题上完整训了一次（2026-11-29/30，SwanLab 实验 `72gscxia`）：73 步，每步抽 4 道题、每道题让模型
-做 16 遍。全部 293 道题的训练还没跑过。
+评测用的是另外 15 道题。我们拿第 30 步和第 60 步的 Qwen3.5-4B 各跑一遍，每题试 16 次，每个检查点共 240 次尝试。Base 沿用之前在这组题上的成绩。
 
-模型确实学会了。训练过程中，这 8 道题的通过率从开头的 64% 一路涨到最后的 98%；"收不了尾"的 session——改对了还在
-反复试、一直撞到 50 轮上限的——从每步 40 个降到 3 个。
+| Qwen3.5-4B | avg@16 · 通过的尝试 | pass@16 · 至少解出一次的题 |
+| --- | ---: | ---: |
+| Base | 13.8%（33/240） | 40.0%（6/15） |
+| 第 30 步 | 25.0%（60/240） | 60.0%（9/15） |
+| 第 60 步 | **31.7%（76/240）** | **60.0%（9/15）** |
 
-更关键的是没见过的题做得怎么样。基座模型和训练后的模型各做一遍 15 道留出题，每道做 16 次：
+![15 道留出题的整体和逐题成绩。灰色、浅蓝和深蓝依次是 Qwen 的 Base、第 30 步和第 60 步，橙色是 hy4-flash。](./images/08-eval-progress.png)
 
-| | 平均通过率（avg@16） | 至少做出一次的题（pass@16） |
-|---|---|---|
-| 训练前 | 13.8%（33/240） | 6/15 |
-| 训练后 | **27.5%（66/240）** | **8/15** |
+训完以后，同样试 240 次，Qwen 比 Base 多修对了 **43 次**，avg@16 提高了 **17.9 个百分点**。逐题看，9 道题的通过次数增加，另外 6 道在两次评测里都是 0/16。涨得最多的是 `marshmallow-1343`，从 3/16 到了 15/16。
 
-通过率翻了一倍：7 道题变好、8 道持平、没有一道变差。模型干活也更利落了，撞轮数上限的 session 从 65% 降到 46%。
-
-逐题的情况（每道题做 16 次，表里是通过的次数）：
-
-| 题目 | 训练前 | 训练后 |
-|---|---|---|
-| sqlfluff-1517 | 0 | 0 |
-| sqlfluff-1625 | 0 | 0 |
-| sqlfluff-1733 | 0 | 0 |
-| sqlfluff-1763 | 0 | 0 |
-| sqlfluff-2419 | 14 | 15 |
-| astroid-1196 | 1 | 3 |
-| astroid-1268 | 2 | 2 |
-| astroid-1333 | 0 | 1 |
-| astroid-1866 | 0 | 0 |
-| astroid-1978 | 0 | 0 |
-| pydicom-901 | 0 | 0 |
-| pydicom-1256 | 1 | 13 |
-| pydicom-1694 | 12 | 16 |
-| marshmallow-1343 | 3 | 14 |
-| marshmallow-1359 | 0 | 2 |
-
-不过，涨幅别看得太准：只有 15 道题、每边只跑了一遍，而且涨的集中在 4 道题上（pydicom 和 marshmallow 各两道），
-其余基本没动。按题重采样算，提升的 95% 置信区间是 +3 到 +27 个百分点。所以结论是：只用 8 道题训练，模型在没见过的
-仓库上行为确实变好了，方向是对的；但要量出真实效果，得把 293 道题全跑一遍。
+第 30 步和第 60 步都解出了同样的 9 道题，再看每题的 16 次尝试就能看到后半程的变化。比如 `pydicom-1256` 从 4/16 涨到 10/16，`astroid-1333` 从 3/16 回落到 1/16。合起来，最后 30 步又多过了 **16 次**。
 
 ## 怎么跑
 
@@ -79,18 +57,21 @@ Linux + Docker，再加一个 PyTRIO 账号。SwanLab 用来记训练曲线，�
 ```bash
 docker login        # 匿名拉镜像按机器限次
 
-# 准备任务和镜像。先取前 8 道跑通流程，机器放得下全部 293 道时去掉 --limit
+# 准备完整训练用的 240 道题及其镜像
 uv run --with "swegym @ git+https://github.com/SWE-Gym/SWE-Bench-Package.git@16dd480cce9b27bf111a362d280881c6def5d2a7" \
-       python examples/swegym_grpo/prepare.py --limit 8
+       python examples/swegym_grpo/prepare.py
 
-# 准备 15 道留出题：把 --limit 8 换成 --split validation
+# 准备 15 道留出题时，在上一条命令末尾加 --split validation
 
-# 不训练，先跑一轮看看基座模型的表现
+# 可选：从训练题里抽 4 道做 rollout，看看基座模型怎么修，每题试 4 次
 PYTHONPATH=src uv run python -m rondo.rollout examples/swegym_grpo/config.yaml --sessions 4
 
-# 开始训练
+# 训练 60 步，每步 4 道新题
 PYTHONPATH=src uv run python -m rondo.train examples/swegym_grpo/config.yaml
 ```
 
-评测就是拿训练后的权重再跑一轮：`rondo.rollout` 加上 `--checkpoint <weights URI>`，URI 在训练那次的
-`runs/<时间>/checkpoints.jsonl` 里。每轮的统计在对应 runs 目录的 `stats.json`，配置键的含义见 `config.yaml` 和根目录 README。
+只想先试 8 道时，准备命令加 `--limit 8`。在同目录复制一份 `config.yaml`，把 `tasks` 设为 `tasks.py`、`steps` 设为 `2`，用这份配置跑。回到完整训练时，再运行一次不带 `--limit` 的准备命令。
+
+要复现上表的留出评测，先用 `--split validation` 准备 15 道题。在同目录复制一份 `tasks.py`，让它读 `tasks.validation.jsonl`。再复制一份配置，让 `tasks` 指向这份脚本，设 `tasks_per_step: 15` 和 `sessions_per_task: 16`，用 `rondo.rollout` 跑这份配置。评测训练后的模型时加 `--checkpoint <weights URI>`，URI 在训练那次的 `runs/<时间>/checkpoints.jsonl` 里。
+
+每轮的统计在对应 runs 目录的 `stats.json`，配置键的含义见 `config.yaml` 和根目录 README。

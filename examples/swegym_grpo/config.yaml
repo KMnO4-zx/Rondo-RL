@@ -1,14 +1,13 @@
-# SWE-Gym + GRPO：在 SWE-Gym 的 293 道题上训练。和 Polar 的 swegym_slime_grpo 用同一份数据、同一批镜像、
-# 同一套评分，只是训练后端换成了 PyTRIO。先按 README 跑 prepare.py。
+# SWE-Gym + GRPO。按 README 跑 prepare.py，跳过 MONAI 的 53 道题，用剩下 10 个仓库的 240 道训练。
 # 每个键的含义见 src/rondo/config.py；路径都相对本目录。
 
 harness: codex # claude_code / codex / pi / opencode / dsh
-tasks: tasks.py # 读 prepare.py 生成的 tasks.jsonl
+tasks: tasks_240.py # 从 tasks.jsonl 读取完整训练题集
 
-steps: 73 # 293 道题 ÷ 每步 4 道 ≈ 把题过一轮
+steps: 60 # 240 道题打乱一次，每步顺序取 4 道，刚好一轮
 tasks_per_step: 4
 sessions_per_task: 16 # 组大小：每道题 16 个 session，每步一共 64 个
-concurrency: 16 # 同时最多跑几个 session，PyTRIO 的在途请求上限跟着它设（SDK 默认 16）。实测 32 也行，rollout 快四成
+concurrency: 32 # 服务器完整训练时，每步的 64 个 session 最多同时跑 32 个
 
 max_turns: 50 # 每个 session 最多请求模型这么多次
 max_tokens: 8192 # 每次回复最多生成多少 token
@@ -18,7 +17,7 @@ timeout: 2400 # 一个 session 最多跑 40 分钟
 eval_timeout: 1200 # 评分最多跑 20 分钟（官方脚本会先重装仓库再跑测试）
 
 lr: 4.0e-5 # LoRA（rank 32）+ Adam 下的量级。Polar 的 1e-6 是全参数训练的值，放到这里几十步内看不出变化
-save_every: 1 # state 带着优化器状态，占服务端存储；step 多了就调大（最后一步一定存）
+save_every: 6 # 每 6 步存一次，包含第 30 步和第 60 步的检查点
 resume: null # 填上次的 runs/<时间> 目录就从断点接着训
 
 swanlab: # 原样展开成 swanlab.init 的关键字参数；不想上传就把 mode 改成 offline（先存本地）或 disabled

@@ -5,10 +5,9 @@
     uv run --with "swegym @ git+https://github.com/SWE-Gym/SWE-Bench-Package.git@16dd480cce9b27bf111a362d280881c6def5d2a7" \\
            python examples/swegym_grpo/prepare.py [--split train|validation] [--limit 8]
 
-    --split     数据集的哪个 split。train（默认）是 SWE-Gym 的 293 道题，写 tasks.jsonl；validation 是 SWE-bench 的
-                23 道题，仓库在训练集里没出现过，写 tasks.validation.jsonl，拿来做留出评测（其中 8 道题的官方镜像坏了，
-                不要，见 BROKEN）
-    --limit N   只准备前 N 道题。train 的 293 个镜像在 Docker Hub 上压缩后合计约 780 GB，先用它小规模试
+    --split     train（默认）从 SWE-Gym 的 293 道题里去掉 MONAI 的 53 道，把剩下的 240 道写入 tasks.jsonl。
+                validation 从 SWE-bench 的 23 道留出题里去掉 8 道镜像有问题的题，把 15 道写入 tasks.validation.jsonl。
+    --limit N   小规模试跑时只准备筛选后的前 N 道。复现完整的 60 步训练时省略这个参数。
     --verify    不写任务文件、不拉镜像，而是把每道题标准答案的 patch 走一遍评分流程（要 Docker）：
                 全部应得 1。先证明评分本身是对的，再去跑模型
 """
@@ -17,12 +16,15 @@ import argparse
 import json
 import sys
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DATASET = "NovaSky-AI/SkyRL-v0-293-data"
+DATASET_REVISION = "25f0e2f3b982d8dd0c1e59979341e5297e5aee31"  # 服务器这轮训练用的快照，保留原始题序
 # 镜像在 Docker Hub 的哪个账号下、instance_id 里的 __ 在仓库名里写成什么。SWE-Gym 和 SWE-bench 各有各的写法：
 # xingyaoww/sweb.eval.x86_64.getmoto_s_moto-7365、swebench/sweb.eval.x86_64.sqlfluff_1776_sqlfluff-1625
 ACCOUNTS = {"train": ("xingyaoww", "_s_"), "validation": ("swebench", "_1776_")}
@@ -46,7 +48,13 @@ sys.path.insert(0, str(ROOT / "src"))  # 这个项目不做包；--verify 要用
 from rondo import box, eval  # noqa: E402
 
 
-def instances(split: str) -> list[tuple[dict, object]]:
+def included(instance: dict, split: str) -> bool:
+    if split == "train":
+        return instance["repo"].lower() != "project-monai/monai"  # 这轮训练跳过了镜像较大的 MONAI
+    return instance["instance_id"] not in BROKEN
+
+
+def instances(split: str) -> Iterator[tuple[dict, object]]:
     """一个 split 里的题：(instance, 官方 harness 给它生成的 TestSpec)。
 
     直接读 parquet：datasets.load_dataset 读不了这个数据集（train 和 validation 两个 split 的列类型对不上）。
@@ -56,12 +64,11 @@ def instances(split: str) -> list[tuple[dict, object]]:
     from huggingface_hub import hf_hub_download
     from swegym.harness.test_spec import make_test_spec
 
-    path = hf_hub_download(repo_id=DATASET, filename=f"{split}.parquet", repo_type="dataset")
-    return [
-        (i, make_test_spec(i))
-        for i in (row["instance"] for row in pq.read_table(path).to_pylist())
-        if i["instance_id"] not in BROKEN
-    ]
+    path = hf_hub_download(repo_id=DATASET, filename=f"{split}.parquet", repo_type="dataset", revision=DATASET_REVISION)
+    for row in pq.read_table(path, columns=["instance"]).to_pylist():
+        instance = row["instance"]
+        if included(instance, split):
+            yield instance, make_test_spec(instance)
 
 
 def task_of(instance: dict, spec, split: str) -> dict:
@@ -101,8 +108,9 @@ def main() -> None:
     parser.add_argument("--limit", type=int, help="只准备前 N 道题")
     parser.add_argument("--verify", action="store_true", help="把标准答案走一遍评分流程（要 Docker），不写任务文件、不拉镜像")
     args = parser.parse_args()
-    rows = instances(args.split)
-    rows = rows[: args.limit] if args.limit else rows
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit 必须是正整数")
+    rows = list(islice(instances(args.split), args.limit))
 
     if args.verify:
         out_dir = ROOT / "runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-verify-{args.split}"
