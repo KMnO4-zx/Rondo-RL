@@ -16,6 +16,8 @@ Rondo-RL 核心代码只用了 1577 行代码，相比 verl 和 areal 轻量很�
 
 拿 `getmoto__moto-7023` 这道题来说。用户调用 `deregister_resource` 注销一个不存在的资源，预期收到 `EntityNotFoundException`，实际却收到了 Python 字典抛出的 `KeyError`。我翻了一条修这道题的 Codex 轨迹，前前后后一共调了 16 次模型。再打开最后的 `git diff`，只多了两行代码。[moto 的原始 issue](https://github.com/getmoto/moto/issues/7021)
 
+![moto 的 issue #7021 报告注销未知 ARN 时会抛出 KeyError。Codex 的补丁新增两行、删除零行，在原来的 del 前检查资源是否存在。Rondo 在干净容器里验证，9 项测试全过，得 1 分。](./images/zh/01b-task-flow.svg)
+
 我们从数据包的 `validation` split 里挑题做测试集。里面原有 23 道题，来自训练题没出现过的仓库。我们先拿标准补丁走了一遍评分流程，筛掉 8 道镜像环境有问题、连标准补丁也拿不到 1 分的题。留下的 15 道来自 `astroid`、`marshmallow`、`pydicom` 和 `sqlfluff` 四个项目。
 
 ## 02 看看训练结果
@@ -55,6 +57,13 @@ SwanLab 左图的 `rollout/failed` 数的是每步 64 个 session 里有多少�
 
 ![PyTRIO Playground 同题对照。左边是 Base，右边是第 60 步的最终权重。两边都数出了 strawberry 里的 3 个 r，页面分别显示 860 和 688 个 token。](./images/playground.png)
 
+训完我就把这个 4B 接到了自己的 Codex 里。权重已经在 PyTRIO 上了，点开第 60 步的 `sampler`，把 OpenAI 那栏的 Base URL 和 Model ID 复制过去，再填上自己的 PyTRIO API Key 就行。
+
+![PyTRIO 权重页上第 60 步 sampler 的 OpenAI 接口配置](./images/pytrio-weights.png)
+
+我发了句「你好哦～」，它 3 秒就回我了，速度还挺快的。
+
+![Codex 里的对话，底部状态栏显示 rondo-step-000059-sampler](./images/codex-pytrio.png)
 
 ## 03 · 快速启动
 
