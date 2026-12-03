@@ -1,10 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="670" viewBox="0 0 960 670" role="img" aria-labelledby="fig-title fig-desc">
-  <title id="fig-title">How Rondo captures a harness trace</title>
-  <desc id="fig-desc">The harness sends each model request to the shim with its session ID in the API key. The shim renders the prompt and records the exact prompt tokens, generated tokens and sampled log probabilities in memory. Closing the session supplies training records and a separate human-readable export. Rondo does not parse native harness session files.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="710" viewBox="-20 -15 1000 710" role="img" aria-labelledby="fig-title fig-desc" lang="en" xml:lang="en">
+  <title id="fig-title">What does the gateway record on a model call?</title>
+  <desc id="fig-desc">On its first model call for SWE-Gym issue getmoto__moto-7023, Codex receives a request to run cat moto/lakeformation/models.py. The gateway stores 8,185 input token IDs, 102 reply token IDs and the sampled logprob of each of those 102 reply tokens in Session.requests. When the session ends, trajectory.build uses all 16 turns and the patch score to construct training samples. A separate trace.jsonl export has one line per turn, with token counts, reply text, tool calls and sampling time.</desc>
   <metadata>Rondo-RL · SWE-Gym training diagrams.
 https://github.com/KMnO4-zx/Rondo-RL/blob/4380a23bd88a741a3973f40ad404096e4185ed0d/src/pytrio_shim/shim.py
 https://github.com/KMnO4-zx/Rondo-RL/blob/4380a23bd88a741a3973f40ad404096e4185ed0d/src/rondo/rollout.py
-PyTRIO mark: SwanLab Trio-Blog/blog/avatars/pytrio.svg.
+https://github.com/KMnO4-zx/Rondo-RL/blob/4380a23bd88a741a3973f40ad404096e4185ed0d/src/rondo/trajectory.py
+Example: runs/20261129-213645/step-0002/rondo-a0e5a5-0002-03-15.trace.jsonl, turn 1. Token counts and tool call are from this rollout.
 ABeeZee Italic, distributed unmodified.
 Copyright 2011 The ABeeZee Project Authors (https://github.com/googlefonts/abeezee), with Reserved Font Name &#x27;ABeeZee&#x27;
 
@@ -112,84 +113,80 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</metadata>
 <marker id="tip-teal" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#207770" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-coral" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#ad503a" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#346fbf" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  <filter id="figure-shadow" filterUnits="userSpaceOnUse" x="-20" y="-15" width="1000" height="710" color-interpolation-filters="sRGB">
+    <feGaussianBlur stdDeviation="6" />
+  </filter>
 </defs>
-  <rect width="960" height="670" fill="#fff"/>
-  <text x="46" y="53" fill="#191920" font-size="32" text-anchor="start">How Rondo captures a harness trace</text>
-  <text x="47" y="84" fill="#555665" font-size="16" text-anchor="start">The model API is the observation point for every harness.</text>
-  <rect x="46" y="154" width="174" height="80" rx="10" fill="#f4f4f8" stroke="#777b88" stroke-width="1.55"/>
-  <text x="133" y="192" fill="#191920" font-size="20" text-anchor="middle">Harness</text>
-  <text x="133" y="215" fill="#555665" font-size="13.5" text-anchor="middle">e.g. Codex in Docker</text>
-  <rect x="368" y="154" width="224" height="80" rx="10" fill="#f2f0fe" stroke="#584dd4" stroke-width="1.55"/>
-  <text x="480" y="192" fill="#191920" font-size="20" text-anchor="middle">pytrio_shim</text>
-  <text x="480" y="215" fill="#555665" font-size="13.5" text-anchor="middle">API key identifies the session</text>
-  <svg xmlns="http://www.w3.org/2000/svg" width="31" height="31" viewBox="0 0 100 97" fill="none" x="747" y="171" overflow="hidden" aria-label="pytrio logo">
-<g clip-path="url(#clip0_164_1865)">
-<path d="M52.6654 3.04139V58.7267C52.6654 59.8168 52.0811 60.8153 51.1421 61.3604L43.1248 65.9745C42.1816 66.5195 41.6014 67.5222 41.6014 68.6081V93.9669C41.6014 95.6437 40.2367 97.0083 38.5506 97.0083H38.5464C36.8645 97.0083 35.4956 95.6478 35.4956 93.9669V38.2275C35.4956 37.1374 36.0799 36.1389 37.0189 35.5939L45.0362 30.9798C45.9794 30.4347 46.5596 29.432 46.5596 28.3461V3.04139C46.5554 1.36467 47.9243 0 49.6104 0H49.6146C51.2965 0 52.6654 1.36051 52.6654 3.04139Z" fill="url(#paint0_linear_164_1865)" />
-<path d="M3.055 25.4878H3.05083C1.3659 25.4878 0 26.8495 0 28.5292V68.4709C0 70.1506 1.3659 71.5122 3.05083 71.5122H3.055C4.73993 71.5122 6.10583 70.1506 6.10583 68.4709V28.5292C6.10583 26.8495 4.73993 25.4878 3.055 25.4878Z" fill="url(#paint1_linear_164_1865)" />
-<path d="M29.3856 15.7853V81.2148C29.3856 82.8915 28.0209 84.2561 26.3348 84.2561H15.2667C13.5847 84.2561 12.2158 82.8956 12.2158 81.2148V51.608C12.2158 50.5179 12.8001 49.5194 13.7391 48.9743L21.7564 44.3602C22.6997 43.8152 23.2798 42.8125 23.2798 41.7266V15.777C23.2798 14.1003 24.6445 12.7356 26.3306 12.7356C28.0125 12.7356 29.3814 14.0961 29.3814 15.777H29.3856V15.7853Z" fill="url(#paint2_linear_164_1865)" />
-<path d="M85.1143 25.4878H85.1102C83.4252 25.4878 82.0593 26.8495 82.0593 28.5292V68.4709C82.0593 70.1506 83.4252 71.5122 85.1102 71.5122H85.1143C86.7993 71.5122 88.1652 70.1506 88.1652 68.4709V28.5292C88.1652 26.8495 86.7993 25.4878 85.1143 25.4878Z" fill="url(#paint3_linear_164_1865)" />
-<path d="M75.9493 15.7853V45.3296C75.9493 46.4197 75.365 47.4183 74.426 47.9633L66.4087 52.5774C65.4655 53.1224 64.8854 54.1251 64.8854 55.211V81.2189C64.8854 82.8956 63.5206 84.2603 61.8345 84.2603H61.8304C60.1484 84.2603 58.7795 82.8998 58.7795 81.2189V15.7853C58.7795 14.1086 60.1443 12.7439 61.8304 12.7439H72.9027C74.5846 12.7439 75.9535 14.1044 75.9535 15.7853H75.9493Z" fill="url(#paint4_linear_164_1865)" />
-<path d="M164.929 40.4576C164.929 44.5266 163.973 48.0423 162.07 50.9963C160.162 53.9587 157.446 56.2262 153.923 57.8114C150.396 59.4007 146.173 60.1912 141.24 60.1912H132.989V51.4748H140.764C145.321 51.4748 148.756 50.5095 151.06 48.5832C153.364 46.6527 154.52 43.9483 154.52 40.4617C154.52 36.9751 153.364 34.2 151.06 32.2986C148.756 30.3972 145.326 29.4445 140.764 29.4445H128.682V76.2012H118.348V20.7239H141.244C146.173 20.7239 150.396 21.5144 153.927 23.1037C157.45 24.6889 160.167 26.9606 162.074 29.9188C163.981 32.8811 164.933 36.3927 164.933 40.4576H164.929Z" fill="currentColor" />
-<path d="M191.877 65.1881L178.526 33.8838H168.192L186.752 76.3384L186.001 78.0276C185.045 80.1412 184.014 81.6474 182.9 82.546C181.785 83.4447 180.329 83.8941 178.526 83.8941C177.199 83.8941 175.901 83.6278 174.632 83.1036C173.359 82.5752 172.22 81.8596 171.214 80.965L167.241 88.2544C168.618 89.4693 170.342 90.422 172.408 91.1085C174.473 91.795 176.543 92.1404 178.609 92.1404C180.992 92.1404 183.179 91.7701 185.17 91.0295C187.157 90.2889 188.96 88.995 190.575 87.1477C192.19 85.2962 193.663 82.7874 194.986 79.617L214.86 33.8879H205.32L191.881 65.1922L191.877 65.1881Z" fill="currentColor" />
-<path d="M212.611 29.4902H231.054V76.2345H241.379V29.4902H259.822V20.7738H212.611V29.4902Z" fill="currentColor" />
-<path d="M302.362 58.0693C302.633 57.9612 302.909 57.8446 303.172 57.7323C306.698 56.1763 309.415 53.9337 311.327 51.0005C312.721 48.8495 313.61 46.3864 313.981 43.6154C314.111 42.646 314.177 41.6392 314.19 40.5948V40.5033C314.19 34.3248 312.078 29.4944 307.863 26.0078C303.652 22.5212 297.834 20.778 290.418 20.778H267.614V76.2386H277.947V29.4944H290.029C294.583 29.4944 298.013 30.443 300.317 32.3444C302.621 34.2458 303.785 36.9668 303.785 40.5033C303.785 43.8567 302.721 46.4904 300.593 48.4251C300.505 48.5083 300.417 48.5873 300.325 48.6664C298.026 50.6219 294.591 51.5996 290.038 51.5996H282.263V60.0747H290.514C291.256 60.0747 291.987 60.0581 292.688 60.0206L304.023 76.2386H315.15L302.383 58.0776H302.375L302.362 58.0693Z" fill="currentColor" />
-<path d="M336.03 20.7738H325.7V31.7994H336.03V20.7738Z" fill="currentColor" />
-<path d="M325.7 31.7994V31.8205L325.742 31.7994H325.7Z" fill="currentColor" />
-<path d="M336.03 36.1139H325.696V76.2345H336.03V36.1139Z" fill="currentColor" />
-<path d="M404.776 37.1332C403.29 33.6758 401.199 30.6677 398.499 28.1006C395.79 25.5418 392.631 23.5447 389.004 22.1218C385.373 20.6906 381.383 19.9833 377.038 19.9833C372.694 19.9833 368.775 20.6947 365.115 22.1218C361.463 23.5489 358.283 25.546 355.583 28.1006C352.874 30.6677 350.783 33.6799 349.297 37.1332C347.811 40.5948 347.073 44.3893 347.073 48.5041C347.073 52.6189 347.816 56.4134 349.297 59.875C350.783 63.3366 352.874 66.3447 355.583 68.9077C358.283 71.4706 361.463 73.4635 365.115 74.8823C368.771 76.3135 372.769 77.0208 377.114 77.0208C381.458 77.0208 385.373 76.3093 389.004 74.8823C392.631 73.4552 395.79 71.4747 398.499 68.9451C401.199 66.4113 403.294 63.399 404.776 59.9125C406.261 56.4259 407 52.6231 407 48.5041C407 44.3851 406.257 40.5948 404.776 37.1332ZM395.122 56.3094C394.142 58.656 392.773 60.7196 391.028 62.492C389.279 64.2603 387.214 65.6166 384.826 66.5694C382.452 67.5222 379.847 67.9965 377.038 67.9965C374.23 67.9965 371.634 67.5263 369.259 66.5694C366.864 65.6166 364.798 64.2603 363.057 62.492C361.304 60.7196 359.94 58.6476 358.963 56.2678C357.982 53.8879 357.49 51.3084 357.49 48.5041C357.49 45.6999 357.982 43.0496 358.963 40.703C359.94 38.3523 361.317 36.2886 363.091 34.5204C364.864 32.7521 366.934 31.3916 369.292 30.4388C371.646 29.4902 374.234 29.0159 377.038 29.0159C379.843 29.0159 382.447 29.4902 384.826 30.4388C387.214 31.3916 389.279 32.7521 391.028 34.5204C392.777 36.2886 394.142 38.3481 395.122 40.703C396.099 43.0496 396.591 45.65 396.591 48.5041C396.591 51.3583 396.099 53.9628 395.122 56.3094Z" fill="currentColor" />
-</g>
-<defs>
-<linearGradient id="paint0_linear_164_1865" x1="44.0805" y1="1.79321" x2="44.0805" y2="91.4539" gradientUnits="userSpaceOnUse">
-<stop stop-color="#FE725C" />
-<stop offset="1" stop-color="#FC4547" />
-</linearGradient>
-<linearGradient id="paint1_linear_164_1865" x1="3.055" y1="1.79323" x2="3.055" y2="91.454" gradientUnits="userSpaceOnUse">
-<stop stop-color="#FE725C" />
-<stop offset="1" stop-color="#FC4547" />
-</linearGradient>
-<linearGradient id="paint2_linear_164_1865" x1="20.8007" y1="1.79324" x2="20.8007" y2="91.454" gradientUnits="userSpaceOnUse">
-<stop stop-color="#FE725C" />
-<stop offset="1" stop-color="#FC4547" />
-</linearGradient>
-<linearGradient id="paint3_linear_164_1865" x1="85.1102" y1="1.79323" x2="85.1102" y2="91.454" gradientUnits="userSpaceOnUse">
-<stop stop-color="#FE725C" />
-<stop offset="1" stop-color="#FC4547" />
-</linearGradient>
-<linearGradient id="paint4_linear_164_1865" x1="67.3686" y1="1.79322" x2="67.3686" y2="91.4539" gradientUnits="userSpaceOnUse">
-<stop stop-color="#FE725C" />
-<stop offset="1" stop-color="#FC4547" />
-</linearGradient>
-<clipPath id="clip0_164_1865">
-<rect width="100" height="97" fill="white" />
-</clipPath>
-</defs>
-</svg>
-  <text x="790" y="193" fill="#191920" font-size="24" text-anchor="start">PyTRIO</text>
-  <text x="791" y="216" fill="#555665" font-size="17" text-anchor="start">sampler</text>
-  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 223 174 H 364"/>
-  <text x="293" y="155" fill="#555665" font-size="14" text-anchor="middle">Messages + tools</text>
-  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 596 174 H 739"/>
-  <text x="668" y="155" fill="#555665" font-size="14" text-anchor="middle">Prompt token IDs</text>
-  <path fill="none" stroke="#ad503a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#tip-coral)" d="M 739 210 H 598"/>
-  <text x="668" y="238" fill="#ad503a" font-size="14" text-anchor="middle">IDs + logprobs</text>
-  <path fill="none" stroke="#207770" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#tip-teal)" d="M 364 210 H 224"/>
-  <text x="293" y="238" fill="#207770" font-size="14" text-anchor="middle">Reply or tool call</text>
-  <path fill="none" stroke="#584dd4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-violet)" d="M 480 236 V 304"/>
-  <text x="499" y="279" fill="#584dd4" font-size="16" text-anchor="start">Append one record per sampled request</text>
-  <rect x="163" y="312" width="634" height="75" rx="10" fill="#f2f0fe" stroke="#584dd4" stroke-width="1.55"/>
-  <text x="480" y="347.5" fill="#191920" font-size="20" text-anchor="middle">Session.requests</text>
-  <text x="480" y="370.5" fill="#555665" font-size="13.5" text-anchor="middle">prompt_tokens    ·    response_tokens    ·    logprobs</text>
-  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M 480 391 V 458"/>
-  <text x="498" y="425" fill="#555665" font-size="16" text-anchor="start">shim.close(sid) returns the list</text>
-  <path fill="none" stroke="#584dd4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-violet)" d="M 480 458 H 250 V 489"/>
-  <path fill="none" stroke="#777b88" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#tip-gray)" d="M 480 458 H 710 V 489"/>
-  <rect x="82" y="497" width="336" height="71" rx="10" fill="#f2f0fe" stroke="#584dd4" stroke-width="1.55"/>
-  <text x="250" y="530.5" fill="#191920" font-size="20" text-anchor="middle">trajectory.build</text>
-  <text x="250" y="553.5" fill="#555665" font-size="13.5" text-anchor="middle">Session records + task rewards</text>
-  <rect x="542" y="497" width="336" height="71" rx="10" fill="#f4f4f8" stroke="#777b88" stroke-width="1.55"/>
-  <text x="710" y="530.5" fill="#191920" font-size="20" text-anchor="middle">*.trace.jsonl</text>
-  <text x="710" y="553.5" fill="#555665" font-size="13.5" text-anchor="middle">Human-readable turn summaries</text>
-  <text x="250" y="598" fill="#584dd4" font-size="16" text-anchor="middle">Token IDs and logprobs feed training.</text>
-  <text x="710" y="598" fill="#555665" font-size="16" text-anchor="middle">Text, tool calls and token counts.</text>
-  <text x="480" y="642" fill="#555665" font-size="13.5" text-anchor="middle">Training reads the live request buffer directly, without parsing the harness’s local session files.</text>
+  <rect y="5" width="960" height="670" fill="#000" fill-opacity="0.2" filter="url(#figure-shadow)" />
+  <rect width="960" height="670" fill="#fff" />
+  <text x="46" y="53" fill="#191920" font-size="34">What does the gateway record on a model call?</text>
+  <text x="47" y="84" fill="#555665" font-size="16">SWE-Gym · getmoto__moto-7023 · Codex’s first model call</text>
+
+  <g id="captured-request">
+    <rect x="46" y="111" width="868" height="107" rx="10" fill="#f8f7ff" stroke="#d5d0f1" stroke-width="1.35" />
+    <text x="66" y="140" fill="#584dd4" font-size="18">The model asks Codex to read a file</text>
+    <text x="66" y="175" fill="#191920" font-size="23">cat moto/lakeformation/models.py</text>
+    <text x="67" y="199" fill="#555665" font-size="15">Tool call · exec_command</text>
+    <path d="M 496 165 H 576" fill="none" stroke="#584dd4" stroke-width="1.9" marker-end="url(#tip-violet)" />
+    <text x="605" y="151" fill="#555665" font-size="16">The gateway logs the sampled turn in</text>
+    <text x="605" y="185" fill="#584dd4" font-size="24">Session.requests</text>
+  </g>
+
+  <g id="session-outputs" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 480 218 V 233" stroke="#777b88" stroke-width="1.5" />
+    <text x="480" y="257" text-anchor="middle" fill="#555665" font-size="17">Rondo retrieves all 16 turns when the session ends. Turn 1 is shown below.</text>
+    <path d="M 480 268 V 281 H 257 V 304" stroke="#584dd4" stroke-width="1.8" marker-end="url(#tip-violet)" />
+    <path d="M 480 281 H 701 V 304" stroke="#207770" stroke-width="1.8" marker-end="url(#tip-teal)" />
+  </g>
+
+  <g id="training-record">
+    <rect x="46" y="311" width="422" height="279" rx="10" fill="#faf9ff" stroke="#584dd4" stroke-width="1.45" />
+    <text x="67" y="351" fill="#191920" font-size="23">In-memory training record</text>
+    <path d="M 67 371 H 447" fill="none" stroke="#d5d0f1" stroke-width="1.15" />
+    <rect x="58" y="424" width="398" height="36" rx="5" fill="#eeebfd" />
+    <g font-size="16">
+      <g fill="#555665">
+        <text x="68" y="404">prompt_tokens</text>
+        <text x="68" y="449">response_tokens</text>
+        <text x="68" y="494">logprobs</text>
+      </g>
+      <g fill="#191920">
+        <text x="220" y="404">Prompt token IDs</text>
+        <text x="220" y="449">Reply token IDs</text>
+        <text x="220" y="494">Per-token logprobs</text>
+      </g>
+      <g text-anchor="end" fill="#584dd4">
+        <text x="446" y="404">8,185</text>
+        <text x="446" y="449">102</text>
+        <text x="446" y="494">102</text>
+      </g>
+    </g>
+    <path d="M 68 520 H 446" fill="none" stroke="#d5d0f1" stroke-width="1.15" />
+    <text x="68" y="546" fill="#584dd4" font-size="18">trajectory.build</text>
+    <text x="68" y="571" fill="#555665" font-size="16">Builds samples from the turns and patch score.</text>
+  </g>
+
+  <g id="readable-trace">
+    <rect x="490" y="311" width="424" height="279" rx="10" fill="#f6fbfa" stroke="#207770" stroke-width="1.45" />
+    <text x="511" y="351" fill="#191920" font-size="23">Human-readable trace</text>
+    <path d="M 511 371 H 893" fill="none" stroke="#c9e2dd" stroke-width="1.15" />
+    <rect x="502" y="424" width="400" height="36" rx="5" fill="#e5f2ef" />
+    <g font-size="16">
+      <g fill="#555665">
+        <text x="512" y="404">prompt_tokens</text>
+        <text x="512" y="449">response_tokens</text>
+        <text x="512" y="494">tool_calls</text>
+      </g>
+      <g fill="#191920">
+        <text x="685" y="404">8,185 tokens</text>
+        <text x="685" y="449">102 tokens</text>
+        <text x="685" y="494" font-size="15">exec_command + arguments</text>
+      </g>
+    </g>
+    <path d="M 512 520 H 892" fill="none" stroke="#c9e2dd" stroke-width="1.15" />
+    <text x="512" y="546" fill="#207770" font-size="18">*.trace.jsonl</text>
+    <text x="512" y="571" fill="#555665" font-size="15">One line per turn with reply text and sampling time.</text>
+  </g>
+
+  <text x="480" y="638" text-anchor="middle" fill="#555665" font-size="16">In memory, response_tokens holds 102 token IDs. In the trace, the same field holds their count, 102.</text>
 </svg>

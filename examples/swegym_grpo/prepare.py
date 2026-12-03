@@ -6,7 +6,7 @@
            python examples/swegym_grpo/prepare.py [--split train|validation] [--limit 8]
 
     --split     train（默认）从 SWE-Gym 的 293 道题里去掉 MONAI 的 53 道，把剩下的 240 道写入 tasks.jsonl。
-                validation 从 SWE-bench 的 23 道留出题里去掉 8 道镜像有问题的题，把 15 道写入 tasks.validation.jsonl。
+                validation 从 SWE-bench 的 23 道验证题里去掉 8 道镜像有问题的题，把剩下的 15 道作为测试集写入 tasks.validation.jsonl。
     --limit N   小规模试跑时只准备筛选后的前 N 道。复现完整的 60 步训练时省略这个参数。
     --verify    不写任务文件、不拉镜像，而是把每道题标准答案的 patch 走一遍评分流程（要 Docker）：
                 全部应得 1。先证明评分本身是对的，再去跑模型

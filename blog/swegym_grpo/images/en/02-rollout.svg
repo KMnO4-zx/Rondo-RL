@@ -1,8 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="670" viewBox="0 0 960 670" role="img" aria-labelledby="fig-title fig-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="710" viewBox="-20 -15 1000 710" role="img" aria-labelledby="fig-title fig-desc" lang="en" xml:lang="en">
   <title id="fig-title">From four issues to 64 rollouts</title>
-  <desc id="fig-desc">Four sampled SWE-Gym issues fan out into sixteen independent sessions each. At most sixteen sessions run concurrently. Inside one session, the Codex harness calls the shim, executes the sampled tool call in Docker and sends back the result.</desc>
+  <desc id="fig-desc">The 240 training issues are shuffled once. Each of the 60 steps takes the next four issues and runs 16 independent sessions per issue, with up to 32 sessions running concurrently. The harness sends every model request through the gateway started by Rondo. Each session uses its own ID as the API key. The gateway samples with PyTRIO and records each turn’s input tokens, reply tokens and reply logprobs under that ID. In the example, Codex receives issue D, requests a file, uses the tool output in the next model call and eventually returns its final answer. Rondo retrieves all recorded turns by session ID when the session ends.</desc>
   <metadata>Rondo-RL · SWE-Gym training diagrams.
 https://github.com/KMnO4-zx/Rondo-RL/blob/4380a23bd88a741a3973f40ad404096e4185ed0d/src/rondo/rollout.py
+https://github.com/KMnO4-zx/Rondo-RL/blob/4380a23bd88a741a3973f40ad404096e4185ed0d/src/rondo/harness.py
+https://github.com/KMnO4-zx/Rondo-RL/blob/4380a23bd88a741a3973f40ad404096e4185ed0d/src/pytrio_shim/shim.py
 https://github.com/KMnO4-zx/Rondo-RL/blob/4380a23bd88a741a3973f40ad404096e4185ed0d/examples/swegym_grpo/config.yaml
 ABeeZee Italic, distributed unmodified.
 Copyright 2011 The ABeeZee Project Authors (https://github.com/googlefonts/abeezee), with Reserved Font Name &#x27;ABeeZee&#x27;
@@ -111,53 +113,88 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</metadata>
 <marker id="tip-teal" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#207770" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-coral" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#ad503a" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#346fbf" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  <filter id="figure-shadow" filterUnits="userSpaceOnUse" x="-20" y="-15" width="1000" height="710" color-interpolation-filters="sRGB">
+    <feGaussianBlur stdDeviation="6" />
+  </filter>
 </defs>
-  <rect width="960" height="670" fill="#fff"/>
+  <rect y="5" width="960" height="670" fill="#000" fill-opacity="0.2" filter="url(#figure-shadow)" />
+  <rect width="960" height="670" fill="#fff" />
   <text x="46" y="53" fill="#191920" font-size="32" text-anchor="start">From four issues to 64 rollouts</text>
   <text x="47" y="84" fill="#555665" font-size="16" text-anchor="start">SWE-Gym example configuration · Codex harness</text>
   <text x="46" y="170" fill="#191920" font-size="21" text-anchor="start">SWE-Gym task pool</text>
-  <text x="46" y="195" fill="#555665" font-size="15" text-anchor="start">293 repository issues</text>
-  <rect x="46" y="213" width="195" height="43" rx="7" fill="#f2f0fe" stroke="#584dd4" stroke-width="1.35"/>
+  <text x="46" y="195" fill="#555665" font-size="15" text-anchor="start">240 code-repair issues</text>
+  <rect x="46" y="213" width="195" height="43" rx="7" fill="#f2f0fe" stroke="#584dd4" stroke-width="1.35" />
   <text x="143.5" y="240.28" fill="#191920" font-size="17" text-anchor="middle">Draw 4 issues</text>
-  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 243 235 H 285 V 139 H 326"/>
-  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 285 179 H 326"/>
-  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 285 219 H 326"/>
-  <path fill="none" stroke="#584dd4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-violet)" d="M 285 235 V 259 H 326"/>
-  <rect x="334" y="121" width="190" height="36" rx="7" fill="#f4f4f8" stroke="#777b88" stroke-width="1.35"/>
-  <text x="429" y="144.44" fill="#191920" font-size="16" text-anchor="middle">Issue A  ×  16</text>
-  <rect x="334" y="161" width="190" height="36" rx="7" fill="#f4f4f8" stroke="#777b88" stroke-width="1.35"/>
-  <text x="429" y="184.44" fill="#191920" font-size="16" text-anchor="middle">Issue B  ×  16</text>
-  <rect x="334" y="201" width="190" height="36" rx="7" fill="#f4f4f8" stroke="#777b88" stroke-width="1.35"/>
-  <text x="429" y="224.44" fill="#191920" font-size="16" text-anchor="middle">Issue C  ×  16</text>
-  <rect x="334" y="241" width="190" height="36" rx="7" fill="#f2f0fe" stroke="#584dd4" stroke-width="1.35"/>
-  <text x="429" y="264.44" fill="#191920" font-size="16" text-anchor="middle">Issue D  ×  16</text>
-  <path fill="none" stroke="#555665" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M 539 124 H 550 V 274 H 539 M 550 199 H 576"/>
-  <text x="597" y="188" fill="#191920" font-size="22" text-anchor="start">64 independent attempts</text>
-  <text x="599" y="215" fill="#584dd4" font-size="16" text-anchor="start">Up to 16 sessions run at once.</text>
-  <text x="599" y="240" fill="#555665" font-size="15" text-anchor="start">Each gets a fresh task container.</text>
-  <path fill="none" stroke="#584dd4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#tip-violet)" d="M 429 278 V 320"/>
-  <text x="444" y="302" fill="#584dd4" font-size="14" text-anchor="start">one of the sixteen</text>
-  <path fill="none" stroke="#dcdce5" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" d="M 60 326 H 900 Q 912 326 912 338 V 591 Q 912 603 900 603 H 60 Q 48 603 48 591 V 338 Q 48 326 60 326 Z"/>
-  <text x="68" y="358" fill="#584dd4" font-size="21" text-anchor="start">Inside one Codex session</text>
-  <text x="892" y="356" fill="#555665" font-size="15" text-anchor="end">One session ID · one working tree</text>
-  <text x="176" y="399" fill="#191920" font-size="18" text-anchor="middle">Codex in Docker</text>
-  <path fill="none" stroke="#dcdce5" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" d="M 176 408 V 573"/>
-  <text x="480" y="399" fill="#191920" font-size="18" text-anchor="middle">Rondo shim</text>
-  <path fill="none" stroke="#dcdce5" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" d="M 480 408 V 573"/>
-  <text x="776" y="399" fill="#191920" font-size="18" text-anchor="middle">PyTRIO sampler</text>
-  <path fill="none" stroke="#dcdce5" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" d="M 776 408 V 573"/>
-  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 177 436 H 477"/>
-  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 482 436 H 773"/>
-  <text x="326" y="428" fill="#555665" font-size="14" text-anchor="middle">Issue, history and tool definitions</text>
-  <text x="629" y="428" fill="#555665" font-size="14" text-anchor="middle">Render prompt and sample</text>
-  <path fill="none" stroke="#ad503a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#tip-coral)" d="M 774 478 H 484"/>
-  <path fill="none" stroke="#207770" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#tip-teal)" d="M 478 478 H 179"/>
-  <text x="628" y="469" fill="#ad503a" font-size="14" text-anchor="middle">Reply token IDs + logprobs</text>
-  <text x="326" y="469" fill="#207770" font-size="14" text-anchor="middle">Tool call</text>
-  <rect x="81" y="496" width="190" height="35" rx="7" fill="#edf8f5" stroke="#207770" stroke-width="1.35"/>
-  <text x="176" y="518.6" fill="#191920" font-size="15" text-anchor="middle">Run the tool locally</text>
-  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 177 563 H 477"/>
-  <text x="326" y="554" fill="#207770" font-size="14" text-anchor="middle">Tool result in the next prompt</text>
-  <text x="511" y="567" fill="#555665" font-size="15" text-anchor="start">Repeat while the session continues.</text>
-  <text x="480" y="642" fill="#555665" font-size="13.5" text-anchor="middle">The example caps each session at 50 model calls and sets a 40-minute harness timeout.</text>
+  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 243 235 H 285 V 139 H 326" />
+  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 285 179 H 326" />
+  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 285 219 H 326" />
+  <path fill="none" stroke="#584dd4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-violet)" d="M 285 235 V 259 H 326" />
+  <rect x="334" y="121" width="190" height="36" rx="7" fill="#f4f4f8" stroke="#777b88" stroke-width="1.35" />
+  <text x="429" y="144.44" fill="#191920" font-size="16" text-anchor="middle">Issue A × 16</text>
+  <rect x="334" y="161" width="190" height="36" rx="7" fill="#f4f4f8" stroke="#777b88" stroke-width="1.35" />
+  <text x="429" y="184.44" fill="#191920" font-size="16" text-anchor="middle">Issue B × 16</text>
+  <rect x="334" y="201" width="190" height="36" rx="7" fill="#f4f4f8" stroke="#777b88" stroke-width="1.35" />
+  <text x="429" y="224.44" fill="#191920" font-size="16" text-anchor="middle">Issue C × 16</text>
+  <rect x="334" y="241" width="190" height="36" rx="7" fill="#f2f0fe" stroke="#584dd4" stroke-width="1.35" />
+  <text x="429" y="264.44" fill="#191920" font-size="16" text-anchor="middle">Issue D × 16</text>
+  <path fill="none" stroke="#555665" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M 539 124 H 550 V 274 H 539 M 550 199 H 576" />
+  <text x="597" y="188" fill="#191920" font-size="22" text-anchor="start">64 independent sessions</text>
+  <text x="599" y="215" fill="#584dd4" font-size="16" text-anchor="start">Up to 32 sessions run at once.</text>
+  <text x="599" y="240" fill="#555665" font-size="15" text-anchor="start">Each gets its own container.</text>
+  <path fill="none" stroke="#584dd4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#tip-violet)" d="M 429 278 V 320" />
+  <text x="444" y="302" fill="#584dd4" font-size="15" text-anchor="start">Inside one session</text>
+  <g id="session-detail">
+    <rect x="48" y="326" width="864" height="290" rx="12" fill="none" stroke="#dcdce5" stroke-width="1.2" />
+    <text x="68" y="358" fill="#584dd4" font-size="21">Rondo starts a shared gateway for all model requests from the harness</text>
+
+    <g id="codex-containers">
+      <rect x="69" y="390" width="182" height="88" rx="8" fill="#f2f0fe" stroke="#584dd4" stroke-width="1.35" />
+      <text x="85" y="415" fill="#191920" font-size="19">Codex in Docker</text>
+      <text x="85" y="441" fill="#584dd4" font-size="16">One try at issue D</text>
+      <text x="85" y="463" fill="#555665" font-size="15">Runs tools locally</text>
+      <rect x="69" y="503" width="182" height="40" rx="7" fill="#f4f4f8" stroke="#777b88" stroke-width="1.35" />
+      <text x="160" y="529" text-anchor="middle" fill="#555665" font-size="15">Other Codex containers</text>
+    </g>
+
+    <g id="model-calls" text-anchor="middle" font-size="15">
+      <text x="357" y="407" fill="#584dd4">Session ID as the API key</text>
+      <path d="M 255 416 H 460" fill="none" stroke="#584dd4" stroke-width="1.8" marker-end="url(#tip-violet)" />
+      <text x="357" y="453" fill="#207770">Reply or tool call</text>
+      <path d="M 460 462 H 255" fill="none" stroke="#207770" stroke-width="1.8" stroke-dasharray="6 5" marker-end="url(#tip-teal)" />
+      <text x="357" y="516" fill="#555665">Each uses its own ID</text>
+      <path d="M 255 525 H 460" fill="none" stroke="#777b88" stroke-width="1.6" marker-end="url(#tip-gray)" />
+    </g>
+
+    <g id="rondo-gateway">
+      <rect x="466" y="376" width="425" height="180" rx="9" fill="#faf9ff" stroke="#584dd4" stroke-width="1.5" />
+      <text x="483" y="401" fill="#191920" font-size="20">Rondo gateway</text>
+      <text x="873" y="400" text-anchor="end" fill="#584dd4" font-size="16">pytrio_shim</text>
+      <text x="483" y="425" fill="#555665" font-size="14">Samples via PyTRIO and logs each turn by session ID.</text>
+      <path d="M 483 437 H 874" fill="none" stroke="#dcdce5" stroke-width="1.2" />
+      <g id="recorded-turns" font-size="16">
+        <g fill="#584dd4" font-size="15">
+          <text x="483" y="457">This session</text>
+          <text x="613" y="457">Example input</text>
+          <text x="743" y="457">Model reply</text>
+        </g>
+        <g fill="#191920">
+          <text x="483" y="480">Turn 1</text>
+          <text x="613" y="480">Issue</text>
+          <text x="743" y="480">Request a file read</text>
+          <text x="483" y="505">Turn 2</text>
+          <text x="613" y="505">File contents</text>
+          <text x="743" y="505">Request an edit</text>
+          <text x="483" y="545">Turn N</text>
+          <text x="613" y="545">Test results</text>
+          <text x="743" y="545">Final answer</text>
+        </g>
+        <path d="M 507 514 v11" fill="none" stroke="#777b88" stroke-width="2" stroke-linecap="round" stroke-dasharray="0 5" />
+      </g>
+    </g>
+
+    <path d="M 678 558 V 571" fill="none" stroke="#584dd4" stroke-width="1.7" marker-end="url(#tip-violet)" />
+    <rect x="69" y="574" width="822" height="32" rx="6" fill="#f2f0fe" />
+    <text x="480" y="595" text-anchor="middle" fill="#191920" font-size="15">When the session ends, Rondo retrieves every turn’s input tokens, reply tokens and reply logprobs by ID.</text>
+  </g>
+  <text x="480" y="642" fill="#555665" font-size="14.5" text-anchor="middle">The example caps each session at 50 model calls and sets a 40-minute harness timeout.</text>
 </svg>

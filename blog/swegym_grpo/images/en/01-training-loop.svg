@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="670" viewBox="0 0 960 670" role="img" aria-labelledby="fig-title fig-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="710" viewBox="-20 -15 1000 710" role="img" aria-labelledby="fig-title fig-desc">
   <title id="fig-title">Rondo-RL · The harness training loop</title>
   <desc id="fig-desc">Codex runs tools in a task container. The shim connects it to the PyTRIO sampler and records model calls. Rondo scores the final patch, builds PyTRIO Datum objects and updates LoRA weights for the next rollout. The line counts are Python physical lines in the specified packages, including blanks and comments; runtime dependencies lie outside those directories.</desc>
   <metadata>Rondo-RL · SWE-Gym training diagrams.
@@ -117,8 +117,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</metadata>
 <marker id="tip-teal" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#207770" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-coral" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#ad503a" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#346fbf" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  <filter id="figure-shadow" filterUnits="userSpaceOnUse" x="-20" y="-15" width="1000" height="710" color-interpolation-filters="sRGB">
+    <feGaussianBlur stdDeviation="6" />
+  </filter>
 </defs>
-  <rect width="960" height="670" fill="#fff"/>
+  <rect y="5" width="960" height="670" fill="#000" fill-opacity="0.2" filter="url(#figure-shadow)" />
+  <rect width="960" height="670" fill="#fff" />
   <text x="46" y="53" fill="#191920" font-size="32" text-anchor="start">Rondo-RL · The harness training loop</text>
   <text x="47" y="84" fill="#555665" font-size="16" text-anchor="start">A SWE-Gym issue goes through a coding agent, patch tests and a remote LoRA update.</text>
   <text x="46" y="133" fill="#191920" font-size="21" text-anchor="start">Docker environment</text>

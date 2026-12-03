@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="670" viewBox="0 0 960 670" role="img" aria-labelledby="fig-title fig-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="710" viewBox="-20 -15 1000 710" role="img" aria-labelledby="fig-title fig-desc">
   <title id="fig-title">From patch tests to token-level credit</title>
   <desc id="fig-desc">The agent&#x27;s patch is applied to a clean container. Every required test must appear and report PASSED or XFAIL. Four example rewards of one, zero, zero and zero give centered advantages of 0.75, −0.25, −0.25 and −0.25.</desc>
   <metadata>Rondo-RL · SWE-Gym training diagrams.
@@ -111,8 +111,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</metadata>
 <marker id="tip-teal" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#207770" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-coral" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#ad503a" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#346fbf" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  <filter id="figure-shadow" filterUnits="userSpaceOnUse" x="-20" y="-15" width="1000" height="710" color-interpolation-filters="sRGB">
+    <feGaussianBlur stdDeviation="6" />
+  </filter>
 </defs>
-  <rect width="960" height="670" fill="#fff"/>
+  <rect y="5" width="960" height="670" fill="#000" fill-opacity="0.2" filter="url(#figure-shadow)" />
+  <rect width="960" height="670" fill="#fff" />
   <text x="46" y="53" fill="#191920" font-size="32" text-anchor="start">From patch tests to token-level credit</text>
   <text x="47" y="84" fill="#555665" font-size="16" text-anchor="start">SWE-Gym gives each attempt one score. Other attempts on the same issue set its baseline.</text>
   <rect x="46" y="132" width="204" height="74" rx="10" fill="#f4f4f8" stroke="#777b88" stroke-width="1.55"/>

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="670" viewBox="0 0 960 670" role="img" aria-labelledby="fig-title fig-desc">
-  <title id="fig-title">Where do the training logprobs come from?</title>
-  <desc id="fig-desc">Rondo stores the behavior-policy logprobs from PyTRIO&#x27;s sample response. The current policy performs its own forward and backward pass and optimizer step, then supplies the next rollout. Other frameworks can reuse sampling logprobs or compute a separate old-policy or proximal-policy anchor on the training actor.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="710" viewBox="-20 -15 1000 710" role="img" aria-labelledby="fig-title fig-desc" lang="en" xml:lang="en">
+  <title id="fig-title">Do we need to recompute the sampled logprob?</title>
+  <desc id="fig-desc">Follow reply token A₂ from Figure 4. Its sampled logprob is −0.5. PyTRIO returns both the token and its logprob to Rondo, which stores −0.5 in the Datum with zero extra forward passes to obtain the old logprob. verl Bypass and synchronous AReaL PPO can also reuse rollout values. In verl Decoupled, or in AReaL decoupled PPO with proximal recomputation enabled, the trainer runs one extra forward pass without gradients using the frozen pre-update policy on the same prefix and token. It keeps the sampled value and obtains a separate proximal logprob, illustrated as −0.4. Both paths still run the current policy forward with gradients, compute the loss with the advantage, backpropagate and update weights. Rondo uses Adam to update LoRA and syncs the weights to the sampler. The numbers are illustrative.</desc>
   <metadata>Rondo-RL · SWE-Gym training diagrams.
 https://github.com/KMnO4-zx/Rondo-RL/blob/4380a23bd88a741a3973f40ad404096e4185ed0d/src/rondo/train.py
 https://github.com/KMnO4-zx/Rondo-RL/blob/4380a23bd88a741a3973f40ad404096e4185ed0d/src/pytrio_shim/shim.py
@@ -115,11 +115,38 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</metadata>
 <marker id="tip-teal" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#207770" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-coral" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#ad503a" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#346fbf" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  <filter id="figure-shadow" filterUnits="userSpaceOnUse" x="-20" y="-15" width="1000" height="710" color-interpolation-filters="sRGB">
+    <feGaussianBlur stdDeviation="6" />
+  </filter>
 </defs>
-  <rect width="960" height="670" fill="#fff"/>
-  <text x="46" y="53" fill="#191920" font-size="32" text-anchor="start">Where do the training logprobs come from?</text>
-  <text x="47" y="84" fill="#555665" font-size="16" text-anchor="start">The sampler records how likely each generated token was under the policy that produced it.</text>
-  <svg xmlns="http://www.w3.org/2000/svg" width="27" height="27" viewBox="0 0 100 97" fill="none" x="46" y="110" overflow="hidden" aria-label="pytrio logo">
+  <rect y="5" width="960" height="670" fill="#000" fill-opacity="0.2" filter="url(#figure-shadow)" />
+  <rect width="960" height="670" fill="#fff" />
+  <text x="46" y="53" fill="#191920" font-size="34">Do we need to recompute the sampled logprob?</text>
+  <text x="47" y="84" fill="#555665" font-size="16">Follow token A₂ from Figure 4. Both paths use the same sampled reply. Values are illustrative.</text>
+
+  <g id="sampled-reply">
+    <rect x="46" y="109" width="868" height="77" rx="10" fill="#fff7f4" stroke="#dfb5a8" stroke-width="1.4" />
+    <text x="67" y="140" fill="#191920" font-size="21">The reply is sampled once</text>
+    <text x="67" y="165" fill="#555665" font-size="15.5">Sample the next token given its prefix</text>
+    <text x="422" y="154" text-anchor="middle" fill="#555665" font-size="18">… O₀ O₁</text>
+    <path d="M 470 148 H 510" fill="none" stroke="#ad503a" stroke-width="1.8" marker-end="url(#tip-coral)" />
+    <rect x="519" y="127" width="61" height="42" rx="7" fill="#fff2ed" stroke="#ad503a" stroke-width="1.4" />
+    <text x="549.5" y="156" text-anchor="middle" fill="#ad503a" font-size="24">A₂</text>
+    <text x="615" y="155" fill="#191920" font-size="20">Sampled logprob = −0.5</text>
+  </g>
+
+  <g id="logprob-paths" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 480 187 V 202" stroke="#777b88" />
+    <path d="M 480 202 H 257 V 224" stroke="#207770" marker-end="url(#tip-teal)" />
+    <path d="M 480 202 H 703 V 224" stroke="#346fbf" marker-end="url(#tip-blue)" />
+  </g>
+
+  <g id="reuse-sampling-logprob">
+    <rect x="46" y="230" width="422" height="208" rx="10" fill="#f6fbfa" stroke="#207770" stroke-width="1.5" />
+    <text x="66" y="266" fill="#191920" font-size="19">Reuse the rollout value</text>
+    <rect x="291" y="244" width="159" height="32" rx="6" fill="#e2f1ed" />
+    <text x="370.5" y="266" text-anchor="middle" fill="#17665f" font-size="13.5">0 extra no-grad passes</text>
+  <svg width="27" height="27" viewBox="0 0 100 97" fill="none" x="65" y="288" overflow="hidden" aria-label="pytrio logo">
 <g clip-path="url(#clip0_164_1865)">
 <path d="M52.6654 3.04139V58.7267C52.6654 59.8168 52.0811 60.8153 51.1421 61.3604L43.1248 65.9745C42.1816 66.5195 41.6014 67.5222 41.6014 68.6081V93.9669C41.6014 95.6437 40.2367 97.0083 38.5506 97.0083H38.5464C36.8645 97.0083 35.4956 95.6478 35.4956 93.9669V38.2275C35.4956 37.1374 36.0799 36.1389 37.0189 35.5939L45.0362 30.9798C45.9794 30.4347 46.5596 29.432 46.5596 28.3461V3.04139C46.5554 1.36467 47.9243 0 49.6104 0H49.6146C51.2965 0 52.6654 1.36051 52.6654 3.04139Z" fill="url(#paint0_linear_164_1865)" />
 <path d="M3.055 25.4878H3.05083C1.3659 25.4878 0 26.8495 0 28.5292V68.4709C0 70.1506 1.3659 71.5122 3.05083 71.5122H3.055C4.73993 71.5122 6.10583 70.1506 6.10583 68.4709V28.5292C6.10583 26.8495 4.73993 25.4878 3.055 25.4878Z" fill="url(#paint1_linear_164_1865)" />
@@ -161,35 +188,42 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</metadata>
 </clipPath>
 </defs>
 </svg>
-  <text x="82" y="133" fill="#191920" font-size="23" text-anchor="start">Rondo-RL with PyTRIO</text>
-  <rect x="46" y="171" width="222" height="74" rx="10" fill="#fff2ed" stroke="#ad503a" stroke-width="1.55"/>
-  <text x="157" y="206" fill="#191920" font-size="20" text-anchor="middle">sample_async</text>
-  <text x="157" y="229" fill="#555665" font-size="13.5" text-anchor="middle">returns tokens + logprobs</text>
-  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 273 208 H 353"/>
-  <rect x="361" y="171" width="223" height="74" rx="10" fill="#f4f4f8" stroke="#777b88" stroke-width="1.55"/>
-  <text x="472.5" y="206" fill="#191920" font-size="20" text-anchor="middle">Build each Datum</text>
-  <text x="472.5" y="229" fill="#555665" font-size="13.5" text-anchor="middle">align logprobs + advantage</text>
-  <path fill="none" stroke="#191920" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-ink)" d="M 591 208 H 667"/>
-  <rect x="675" y="171" width="239" height="74" rx="10" fill="#f2f0fe" stroke="#584dd4" stroke-width="1.55"/>
-  <text x="794.5" y="206" fill="#191920" font-size="20" text-anchor="middle">Train current policy</text>
-  <text x="794.5" y="229" fill="#555665" font-size="13.5" text-anchor="middle">forward + backward + Adam</text>
-  <path fill="none" stroke="#584dd4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip-violet)" d="M 794 252 V 297 H 157 V 253"/>
-  <text x="475" y="285" fill="#584dd4" font-size="16" text-anchor="middle">Sync updated LoRA weights for the next rollout</text>
-  <path fill="none" stroke="#dcdce5" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" d="M 46 338 H 914"/>
-  <text x="46" y="381" fill="#191920" font-size="23" text-anchor="start">How PPO selects its old-policy logprobs</text>
-  <path fill="none" stroke="#dcdce5" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" d="M 480 410 V 584"/>
-  <text x="46" y="433" fill="#207770" font-size="21" text-anchor="start">Reuse the rollout values</text>
-  <text x="46" y="472" fill="#191920" font-size="17" text-anchor="start">verl</text>
-  <text x="128" y="472" fill="#555665" font-size="16" text-anchor="start">Bypass mode with rollout logprobs.</text>
-  <text x="46" y="516" fill="#191920" font-size="17" text-anchor="start">AReaL</text>
-  <text x="128" y="516" fill="#555665" font-size="16" text-anchor="start">Synchronous PPO can reuse values</text>
-  <text x="128" y="540" fill="#555665" font-size="16" text-anchor="start">returned by the inference engine.</text>
-  <text x="509" y="433" fill="#346fbf" font-size="21" text-anchor="start">Recompute on the training actor</text>
-  <text x="509" y="472" fill="#191920" font-size="17" text-anchor="start">verl</text>
-  <text x="591" y="472" fill="#555665" font-size="16" text-anchor="start">Decoupled mode computes its</text>
-  <text x="591" y="495" fill="#555665" font-size="16" text-anchor="start">proximal-policy logprobs.</text>
-  <text x="509" y="536" fill="#191920" font-size="17" text-anchor="start">AReaL</text>
-  <text x="591" y="536" fill="#555665" font-size="16" text-anchor="start">Decoupled PPO can run a separate</text>
-  <text x="591" y="559" fill="#555665" font-size="16" text-anchor="start">forward pass for the proximal policy.</text>
-  <text x="480" y="642" fill="#555665" font-size="13.5" text-anchor="middle">The optional actor pass uses no gradients. The current-policy update still runs forward and backward.</text>
+    <text x="100" y="310" fill="#191920" font-size="19">Rondo-RL samples with PyTRIO</text>
+    <text x="66" y="337" fill="#555665" font-size="14.5">sample_async returns reply tokens and their logprobs.</text>
+    <rect x="64" y="351" width="386" height="34" rx="5" fill="#e6f3ef" />
+    <text x="257" y="374" text-anchor="middle" fill="#17665f" font-size="15.5">Store A₂’s sampled logprob (−0.5) in the Datum</text>
+    <path d="M 66 398 H 448" fill="none" stroke="#c9e2dd" stroke-width="1.15" />
+    <text x="66" y="422" fill="#555665" font-size="14">verl Bypass and synchronous AReaL PPO can reuse it.</text>
+  </g>
+
+  <g id="recompute-proximal-logprob">
+    <rect x="492" y="230" width="422" height="208" rx="10" fill="#f6f9fe" stroke="#346fbf" stroke-width="1.5" />
+    <text x="512" y="266" fill="#191920" font-size="17">Recompute proximal logprob</text>
+    <rect x="752" y="244" width="144" height="32" rx="6" fill="#e6effb" />
+    <text x="824" y="266" text-anchor="middle" fill="#2b5e9f" font-size="13.5">1 extra no-grad pass</text>
+    <text x="512" y="310" fill="#191920" font-size="19">The trainer uses the pre-update policy</text>
+    <text x="512" y="337" fill="#555665" font-size="14.5">Score the same A₂ on the same prefix without gradients.</text>
+    <rect x="510" y="351" width="386" height="34" rx="5" fill="#e8f0fb" />
+    <text x="703" y="374" text-anchor="middle" fill="#2b5e9f" font-size="15.5">Keep −0.5 and record the proximal value, −0.4</text>
+    <path d="M 512 398 H 894" fill="none" stroke="#d1dff0" stroke-width="1.15" />
+    <text x="512" y="414" fill="#555665" font-size="14">verl Decoupled, or AReaL decoupled PPO<tspan x="512" dy="16">with proximal recomputation enabled.</tspan></text>
+  </g>
+
+  <g id="paths-merge" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 257 439 V 457 H 480" stroke="#207770" />
+    <path d="M 703 439 V 457 H 480" stroke="#346fbf" />
+    <path d="M 480 457 V 477" stroke="#584dd4" marker-end="url(#tip-violet)" />
+  </g>
+
+  <g id="current-policy-update">
+    <rect x="46" y="484" width="868" height="108" rx="10" fill="#f7f6fe" stroke="#584dd4" stroke-width="1.5" />
+    <text x="66" y="516" fill="#584dd4" font-size="21">Train the current policy</text>
+    <text x="67" y="547" fill="#191920" font-size="17">Compute A₂’s current logprob with gradients.</text>
+    <text x="67" y="573" fill="#555665" font-size="15">Compute loss with the logprobs and advantage (+0.75).</text>
+    <path d="M 485 541 H 559" fill="none" stroke="#584dd4" stroke-width="1.8" marker-end="url(#tip-violet)" />
+    <text x="582" y="545" fill="#191920" font-size="18">Backpropagate and update weights</text>
+    <text x="582" y="573" fill="#555665" font-size="16">Rondo updates LoRA with Adam</text>
+  </g>
+  <path d="M 480 594 V 614" fill="none" stroke="#584dd4" stroke-width="1.65" marker-end="url(#tip-violet)" />
+  <text x="480" y="644" text-anchor="middle" fill="#584dd4" font-size="17">Rondo syncs the updated LoRA weights to the sampler for the next rollout.</text>
 </svg>

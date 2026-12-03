@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="670" viewBox="0 0 960 670" role="img" aria-labelledby="fig-title fig-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="710" viewBox="-20 -15 1000 710" role="img" aria-labelledby="fig-title fig-desc">
   <title id="fig-title">When a session splits into chains</title>
   <desc id="fig-desc">Two examples of adjacent prefix mismatches. At left, compaction rewrites the next prompt; its full text becomes context for a second chain. At right, a parent, child, and returning parent on the same session ID arrive in order. When both adjacent prefixes differ, they become three chains. All chains share the session’s terminal reward and group-relative advantage. Codex multi-agent mode is disabled in the example run.</desc>
   <metadata>Rondo-RL · SWE-Gym training diagrams.
@@ -111,8 +111,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</metadata>
 <marker id="tip-teal" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#207770" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-coral" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#ad503a" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="tip-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#346fbf" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  <filter id="figure-shadow" filterUnits="userSpaceOnUse" x="-20" y="-15" width="1000" height="710" color-interpolation-filters="sRGB">
+    <feGaussianBlur stdDeviation="6" />
+  </filter>
 </defs>
-  <rect width="960" height="670" fill="#fff"/>
+  <rect y="5" width="960" height="670" fill="#000" fill-opacity="0.2" filter="url(#figure-shadow)" />
+  <rect width="960" height="670" fill="#fff" />
   <text x="46" y="53" fill="#191920" font-size="32" text-anchor="start">When a session splits into chains</text>
   <text x="47" y="84" fill="#555665" font-size="16" text-anchor="start">A chain continues when the next prompt preserves the previous prompt and reply token for token.</text>
   <text x="48" y="149" fill="#584dd4" font-size="22" text-anchor="start">Compaction rewrites the prompt</text>

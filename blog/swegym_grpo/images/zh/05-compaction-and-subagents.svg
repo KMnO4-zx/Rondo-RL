@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="670" viewBox="0 0 960 670" role="img" aria-labelledby="fig-title fig-desc" lang="zh-CN" xml:lang="zh-CN">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="710" viewBox="-20 -15 1000 710" role="img" aria-labelledby="fig-title fig-desc" lang="zh-CN" xml:lang="zh-CN">
   <title id="fig-title">一个 session 何时会分成多条链？</title>
   <desc id="fig-desc">左图展示 compact 将历史对话改写为摘要，压缩后的完整 prompt 成为新链的输入。右图是 subagent 和父 agent 共用 session ID 的例子。父 agent、subagent、再次运行的父 agent 依次请求，如果两个相邻位置的前缀都不匹配，就得到三条链。同一 session 的各条链共享终局 reward 和组内 advantage。示例中的 Codex 训练关闭了 multi-agent。</desc>
   <metadata>Rondo-RL · SWE-Gym training diagrams.
@@ -208,7 +208,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <marker id="tip-teal" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#207770" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" /></marker>
 <marker id="tip-coral" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#ad503a" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" /></marker>
 <marker id="tip-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M2 1l8 5-8 5" stroke="#346fbf" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" /></marker>
+  <filter id="figure-shadow" filterUnits="userSpaceOnUse" x="-20" y="-15" width="1000" height="710" color-interpolation-filters="sRGB">
+    <feGaussianBlur stdDeviation="6" />
+  </filter>
 </defs>
+  <rect y="5" width="960" height="670" fill="#000" fill-opacity="0.2" filter="url(#figure-shadow)" />
   <rect width="960" height="670" fill="#fff" />
   <text x="46" y="53" fill="#191920" font-size="34" text-anchor="start">一个 session 何时会分成多条链？</text>
   <text x="47" y="84" fill="#555665" font-size="16" text-anchor="start">下一轮 prompt 以「上一轮 prompt + 回复」的完整 token 序列开头时，两次请求就能拼接。</text>
