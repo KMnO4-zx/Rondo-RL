@@ -6,10 +6,9 @@ import json
 import pytest
 
 from pytrio_shim import anthropic, chat, responses, template
-from samples import APIS, EXPECTED_CALLS, SCRIPT, fresh, request_sample
+from samples import APIS, EXPECTED_CALLS, GENERATION_HEADER, SCRIPT, fresh, request_sample
 
 FRONTENDS = {"anthropic": anthropic, "responses": responses, "chat": chat}
-HEADER = "<|im_start|>assistant\n<think>\n\n</think>\n\n"
 
 
 def test_parse_tool_calls():
@@ -44,12 +43,12 @@ def test_request_renders_to_a_prompt_ending_in_the_generation_header(api, tokeni
     assert isinstance(prompt, list) and all(isinstance(t, int) for t in prompt)
     text = tokenizer.decode(prompt)
     assert text.startswith("<|im_start|>system\n# Tools")
-    assert text.endswith(HEADER)
+    assert text.endswith(GENERATION_HEADER)
     assert template.render_prompt(tokenizer, messages, tools, memo={}) == prompt
 
     # 样例里原有的那一轮对话不在 memo 里（不是这个 shim 采样出来的）：按解析出的参数渲染在任务之后
     bare = tokenizer.decode(template.render_prompt(tokenizer, *FRONTENDS[api].parse_request(fresh(api))))
-    assert text.startswith(bare.removesuffix(HEADER)) and len(text) > len(bare)
+    assert text.startswith(bare.removesuffix(GENERATION_HEADER)) and len(text) > len(bare)
 
 
 def test_billing_header_is_stripped(tokenizer):
@@ -145,4 +144,4 @@ def test_text_of():
 
 def test_no_tools_renders_without_the_tools_section(tokenizer):
     prompt = template.render_prompt(tokenizer, [{"role": "user", "content": "hi"}])
-    assert tokenizer.decode(prompt) == "<|im_start|>user\nhi<|im_end|>\n" + HEADER
+    assert tokenizer.decode(prompt) == "<|im_start|>user\nhi<|im_end|>\n" + GENERATION_HEADER

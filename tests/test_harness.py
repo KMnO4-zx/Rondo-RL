@@ -78,6 +78,7 @@ def test_recipes_pin_the_harness_down():
     provider = json.loads(files[f"{home}/.pi/agent/models.json"])["providers"]["rondo"]
     assert (env["HOME"], env["PI_OFFLINE"]) == (home, "1")
     assert (provider["baseUrl"], provider["apiKey"], provider["api"]) == (f"{harness.SHIM}/v1", SID, "openai-completions")
+    assert provider["models"][0]["reasoning"] is True and "--thinking" not in command
     assert command[-3:] == ["--model", harness.MODEL, "t"]
 
     env, files, command = harness.opencode(SID, home, "t")

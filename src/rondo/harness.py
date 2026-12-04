@@ -101,7 +101,7 @@ def pi(sid: str, home: str, instruction: str):
                                 "id": MODEL,
                                 "contextWindow": 262144,
                                 "maxTokens": 8192,  # pi 对单次回复上限的预期；真正的上限是 config.yaml 的 max_tokens
-                                "reasoning": False,
+                                "reasoning": True,
                             }
                         ],
                     }
@@ -111,7 +111,7 @@ def pi(sid: str, home: str, instruction: str):
         ),
     }
     command = [
-        "pi", "--print", "--mode", "json", "--no-session", "--thinking", "off",
+        "pi", "--print", "--mode", "json", "--no-session",
         "--no-extensions", "--no-skills", "--no-prompt-templates",
         "--provider", "rondo", "--model", MODEL, instruction,
     ]

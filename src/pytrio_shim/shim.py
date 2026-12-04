@@ -28,7 +28,7 @@ class Session:
 
     id: str
     requests: list[dict] = field(default_factory=list)  # 每次模型请求一条
-    memo: dict[str, str] = field(default_factory=dict)  # 工具调用 id → 采样时的原文
+    memo: dict[str, tuple[str, str]] = field(default_factory=dict)  # 回放键 → (思考前缀, 工具调用原文)
     limited: bool = False  # 被 max_turns 拦下过。rollout 靠它认出"撞上轮数上限"，不看 harness 的退出码
 
 
@@ -81,10 +81,16 @@ class Shim:
         )
         seq = response.sequences[0]
         text = self.tokenizer.decode(seq.tokens).split("<|im_end|>")[0]
-        content, calls = template.parse_tool_calls(text)
+        # prompt 已提供 <think>。在闭合前截断时，整段都是思考，里面的工具示例也不应执行。
+        thought, closing, answer = text.partition("</think>")
+        prefix = thought + closing + answer[:len(answer) - len(answer.lstrip())]
+        content, calls = template.parse_tool_calls(answer)
         for call in calls:
             call["id"] = f"call_{uuid4().hex[:24]}"
-        session.memo.update({call["id"]: call["raw"] for call in calls})
+            session.memo[call["id"]] = (prefix, call["raw"])
+        if not calls and body is not None:
+            messages, tools = api.parse_request(body)
+            session.memo[template.text_turn_key(messages, tools, content)] = (prefix, "")
         session.requests.append(
             {
                 "api": api.__name__.rsplit(".", 1)[-1],

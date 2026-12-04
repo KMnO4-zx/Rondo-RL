@@ -77,7 +77,7 @@ PING = ": ping\n\n"
 
 def format_start(reply, model) -> dict:
     """SSE 的第一个事件：采样还没开始就可以发。"""
-    return {"type": "response.created", "response": _response(reply, model, [], None)}
+    return {"type": "response.created", "response": _response(reply, model, [], "in_progress")}
 
 
 def format_response(reply, model) -> list[dict]:
@@ -114,13 +114,14 @@ def format_response(reply, model) -> list[dict]:
             {"type": "response.function_call_arguments.done", "output_index": i, "item_id": item["id"], "arguments": arguments},
         ]
         done({**item, "arguments": arguments, "status": "completed"})
-    events.append({"type": "response.completed", "response": _response(reply, model, output, True)})
+    status = "incomplete" if reply["finish"] == "length" else "completed"
+    events.append({"type": f"response.{status}", "response": _response(reply, model, output, status)})
     return events
 
 
-def _response(reply, model, output, final):
+def _response(reply, model, output, status):
     usage = None
-    if final:
+    if status != "in_progress":
         usage = {
             "input_tokens": reply["input_tokens"],
             "output_tokens": reply["output_tokens"],
@@ -130,7 +131,8 @@ def _response(reply, model, output, final):
         "id": f"resp_{reply['id']}",
         "object": "response",
         "created_at": reply["created"],
-        "status": "completed" if final else "in_progress",
+        "status": status,
+        "incomplete_details": {"reason": "max_output_tokens"} if status == "incomplete" else None,
         "model": model,
         "output": output,
         "usage": usage,

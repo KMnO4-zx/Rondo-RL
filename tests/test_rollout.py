@@ -12,7 +12,7 @@ import pytest
 
 from pytrio_shim.shim import Shim, serve
 from rondo import config, harness, rollout, trajectory
-from samples import MODEL, FakeSampler
+from samples import MODEL, THINKING, FakeSampler
 from test_box import docker_calls
 
 ROOT = Path(__file__).parents[1]
@@ -76,7 +76,7 @@ async def test_rollout_takes_each_session_from_container_to_reward(name, tokeniz
     out = tmp_path / "out"
     trace = [json.loads(line) for line in (out / f"{solve['sid']}.trace.jsonl").read_text().splitlines()]
     assert [(t["turn"], [c["name"] for c in t["tool_calls"]]) for t in trace] == [(1, ["write_file"]), (2, [])]
-    assert trace[1]["text"] == DONE and trace[0]["prompt_tokens"] < trace[1]["prompt_tokens"]
+    assert trace[1]["text"] == THINKING + DONE and trace[0]["prompt_tokens"] < trace[1]["prompt_tokens"]
     result = json.loads((out / f"{solve['sid']}.result.json").read_text())
     assert result["turns"] == 2 and "requests" not in result
     assert json.loads((out / f"{solve['sid']}.harness.jsonl").read_text())["mode"] == "solve"

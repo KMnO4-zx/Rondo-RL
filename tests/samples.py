@@ -15,6 +15,9 @@ from pytrio_shim.template import IM_END
 
 REQUESTS = Path(__file__).parent / "requests"
 MODEL = "Qwen/Qwen3.5-4B:peft:256k"
+GENERATION_HEADER = "<|im_start|>assistant\n<think>\n"
+# Qwen 在 prompt 已打开的思考块内续写；其中提到的调用不应交给 harness。
+THINKING = "Consider <tool_call><function=example></function></tool_call> first.\n</think>\n\n"
 
 # 每种 API 一段 4 轮的剧本，工具和参数类型照各自的样例来：
 # 话说一半带工具调用 → 各种类型的参数 → 一轮里两个调用 → 只有话
@@ -72,7 +75,7 @@ EXPECTED_CALLS = {
 class FakeSampler:
     """假的 trio.SamplingClient：每次请求按剧本返回一条回复。
 
-    token 用真 tokenizer 编码，结尾加 <|im_end|>；logprobs 随便给一个。
+    thinking 保存模型生成的思考和闭合标记，接上剧本里的正文，再用真 tokenizer 编码并加 <|im_end|>。
     script 也可以是一个函数 (第几次请求, prompt 的文本) → 回复，按请求内容决定回什么。
     cut 设成两个字符：回复里每次出现它的地方从中间切开，各段分别编码再拼起来。文本没变，分词变了——
     真的模型就会这样采样（见 test_shim.py 里回放采样 token 的那个测试）。
@@ -80,12 +83,14 @@ class FakeSampler:
 
     def __init__(self, tokenizer, script):
         self.tokenizer, self.script, self.calls = tokenizer, script if callable(script) else list(script), []
+        self.thinking = THINKING
         self.gate = None  # 设成 asyncio.Event：采样先等它，用来测"首事件比采样先到"
         self.truncated = False  # True：回复没有 <|im_end|>，stop_reason 是 length
         self.cut = None
 
     async def sample_async(self, prompt, sampling_params):
         text = self.script(len(self.calls), self.tokenizer.decode(prompt.to_ints())) if callable(self.script) else self.script[len(self.calls)]
+        text = self.thinking + text
         pieces = text.replace(self.cut, self.cut[0] + "\x00" + self.cut[1]).split("\x00") if self.cut else [text]
         tokens = [t for piece in pieces for t in self.tokenizer.encode(piece, add_special_tokens=False)]
         if self.truncated:

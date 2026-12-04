@@ -2,6 +2,8 @@
 
 import json
 import re
+from hashlib import sha256
+from uuid import uuid4
 
 IM_END = 248046  # <|im_end|>，一条回复到此为止
 
@@ -48,11 +50,16 @@ def _json(value: str):
         return value
 
 
-def render_prompt(tokenizer, messages, tools=(), memo=None, last=None) -> list[int]:
-    """这一轮请求 → prompt 的 token ids，结尾是 <think>\\n\\n</think>\\n\\n，模型从这里接着写。
+def text_turn_key(history, tools, content):
+    """纯文本回复没有工具调用 ID，用原请求历史和回复正文定位这一轮。"""
+    data = json.dumps([history, tools, content], sort_keys=True, ensure_ascii=False)
+    return sha256(data.encode()).hexdigest()
 
-    memo：工具调用 id → 采样时的原文（parse_tool_calls 的 raw）。harness 回放上一轮的工具调用时，
-    原文原样放回，于是上一轮 prompt + response 的文本正好是这一轮 prompt 的开头。
+
+def render_prompt(tokenizer, messages, tools=(), memo=None, last=None) -> list[int]:
+    """这一轮请求 → prompt 的 token ids，结尾是 <think>\\n，Qwen 从这里开始思考。
+
+    memo 保存每轮的思考前缀和每次工具调用原文。harness 只回传公开回复，重建模型上下文时补回思考。
 
     last：这个 session 上一轮的请求记录。上一轮的内容确实原样留在这一轮 prompt 的开头时，这一段的 token
     直接用采样时的，不重新分词，只给后面新长出来的间隔（工具结果、这一轮的生成提示）分词。
@@ -63,24 +70,34 @@ def render_prompt(tokenizer, messages, tools=(), memo=None, last=None) -> list[i
     """
     memo = memo or {}
     rendered = []
-    for message in messages:
+    prefixes = {}
+    for index, message in enumerate(messages):
         message = dict(message)
         if message["role"] == "assistant":
-            message["reasoning_content"] = ""  # 不让模板去 content 里找 <think>
+            message["reasoning_content"] = ""
             message["content"] = message["content"] or ""
             calls = message.pop("tool_calls", [])
-            if calls and all(c["id"] in memo for c in calls):
-                text = f"{message['content']}\n\n" if message["content"].strip() else ""
-                message["content"] = text + "\n".join(memo[c["id"]] for c in calls)
-            elif calls:  # memo 里没有（不是这个 shim 采样出来的调用）：按解析出的参数渲染
+            key = calls[0]["id"] if calls else text_turn_key(messages[:index], tools, message["content"])
+            if key in memo and all(c["id"] in memo for c in calls):
+                # 模板会 trim reasoning，并强制在闭合标签前后加换行。用临时标记保留采样的原始空白；
+                # 有新 user 消息时 Qwen 模板会省略旧思考，相应标记也不会出现在渲染结果里。
+                marker = uuid4().hex
+                message["reasoning_content"] = marker
+                prefixes[marker + "\n</think>\n\n"] = memo[key][0]
+                if calls:
+                    text = f"{message['content']}\n\n" if message["content"].strip() else ""
+                    message["content"] = text + "\n".join(memo[c["id"]][1] for c in calls)
+            elif calls:
                 message["tool_calls"] = [
                     {"function": {"name": c["name"], "arguments": _mapping(c["arguments"])}}
                     for c in calls
                 ]
         rendered.append(message)
     text = tokenizer.apply_chat_template(
-        rendered, tools=list(tools), add_generation_prompt=True, enable_thinking=False, tokenize=False
+        rendered, tools=list(tools), add_generation_prompt=True, enable_thinking=True, tokenize=False
     )
+    for marker, prefix in prefixes.items():
+        text = text.replace(marker, prefix, 1)
     if last:
         head = tokenizer.decode(last["prompt_tokens"] + last["response_tokens"])
         if text.startswith(head):

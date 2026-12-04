@@ -10,10 +10,9 @@ import pytrio_shim.shim as shim_module
 from pytrio_shim import anthropic, chat, responses, template
 from pytrio_shim.shim import Shim, create_app
 from rondo import trajectory
-from samples import APIS, EXPECTED_CALLS, MODEL, SCRIPT, FakeSampler, play, read_sse, request_sample
+from samples import APIS, EXPECTED_CALLS, GENERATION_HEADER, MODEL, SCRIPT, THINKING, FakeSampler, play, read_sse, request_sample
 
 SID = "a1b2c3-0000-00-00"
-HEADER = "<|im_start|>assistant\n<think>\n\n</think>\n\n"
 
 
 def make(tokenizer, api: str, **kwargs):
@@ -40,9 +39,12 @@ async def test_round_trip(api, tokenizer):
     requests = shim.close(SID)
 
     # 假 harness 从 SSE 里读出的回复，正是剧本里的
-    for step, expected in zip(steps, EXPECTED_CALLS[api]):
+    for step, expected, answer, request in zip(steps, EXPECTED_CALLS[api], SCRIPT[api], requests):
         read = [(c["name"], json.loads(c["arguments"])) for c in step["reply"]["calls"]]
         assert read == expected
+        assert step["reply"]["text"] == template.parse_tool_calls(answer)[0]
+        assert request["text"] == THINKING + answer
+        assert tokenizer.decode(request["response_tokens"]) == request["text"] + "<|im_end|>"
 
     # 发给 sampler 的就是渲染出来的 prompt token
     assert [c["prompt"] for c in fake.calls] == [r["prompt_tokens"] for r in requests]
@@ -62,7 +64,7 @@ async def test_round_trip(api, tokenizer):
     first = requests[0]
     gap = requests[1]["prompt_tokens"][len(first["prompt_tokens"]) + len(first["response_tokens"]) :]
     assert tokenizer.decode(gap).startswith("\n<|im_start|>user\n<tool_response>")
-    assert tokenizer.decode(gap).endswith(HEADER)
+    assert tokenizer.decode(gap).endswith(GENERATION_HEADER)
     assert len(first["logprobs"]) == len(first["response_tokens"])
 
 
@@ -72,6 +74,18 @@ async def test_sse_sequence(api, tokenizer):
     async with client:
         steps = await play(client, api, SID, SCRIPT[api])
     CHECKS[api](steps)
+
+
+async def test_plain_reply_replays_the_sampled_reasoning_and_its_whitespace(tokenizer):
+    shim, fake, client = make(tokenizer, "chat")
+    fake.thinking = "\nA brief plan.\n\n</think>\n"
+    fake.script = ["Ready.", "Done."]
+    async with client:
+        steps = await play(client, "chat", SID, fake.script)
+    first, second = shim.close(SID)
+    assert steps[0]["reply"] == {"text": "Ready.", "calls": []}
+    assert first["text"] == fake.thinking + "Ready."
+    assert trajectory.linked(first, second)
 
 
 def check_anthropic(steps):
@@ -142,6 +156,7 @@ async def test_sampled_tokens_survive_the_replay_even_when_they_are_not_the_cano
     """模型采样出来的 token 不一定是它那段文本的规范分词（真机上约 4% 的回复如此，整段重新分词的话每次都断一条链）。
     harness 原样回放时，上一轮的 prompt 和 response 用采样时的 token，只有后面新长出来的间隔重新分词。"""
     shim, fake, client = make(tokenizer, api)
+    memo = shim.sessions[SID].memo
     fake.cut, fake.script = "{_", [ODD, "Done."]
     async with client:
         steps = await play(client, api, SID, fake.script)
@@ -152,8 +167,8 @@ async def test_sampled_tokens_survive_the_replay_even_when_they_are_not_the_cano
 
     joined = first["prompt_tokens"] + first["response_tokens"]
     assert second["prompt_tokens"][: len(joined)] == joined  # 接得上
-    fresh = template.render_prompt(tokenizer, *FRONTENDS[api].parse_request(replay(api, steps, 1)))
-    assert second["prompt_tokens"] != fresh and tokenizer.decode(fresh) == tokenizer.decode(second["prompt_tokens"])  # 同一句话，另一种分词
+    fresh = template.render_prompt(tokenizer, *FRONTENDS[api].parse_request(replay(api, steps, 1)), memo)
+    assert second["prompt_tokens"] != fresh and tokenizer.decode(fresh) == tokenizer.decode(second["prompt_tokens"])
 
 
 async def test_rewritten_history_is_encoded_afresh_and_breaks_the_chain(tokenizer):
@@ -191,14 +206,14 @@ async def test_text_after_a_tool_call_breaks_the_chain_there_and_relinks_next_tu
         await play(client, "chat", SID, fake.script)
     first, second, third = shim.close(SID)
 
-    assert first["text"] == STRAY and len(first["tool_calls"]) == 1
+    assert first["text"] == THINKING + STRAY and len(first["tool_calls"]) == 1
     assert not trajectory.linked(first, second) and trajectory.linked(second, third)
     assert trajectory.chains([first, second, third]) == [[first], [second, third]]
 
 
 async def test_truncated_reply_ends_with_max_tokens(tokenizer):
     """回复撞上 max_tokens（没有 <|im_end|>，stop_reason 是 length）：话怎么说一半就怎么给。"""
-    for api, expect in [("anthropic", "max_tokens"), ("responses", "completed"), ("chat", "length")]:
+    for api, expect in [("anthropic", "max_tokens"), ("responses", "incomplete"), ("chat", "length")]:
         shim, fake, client = make(tokenizer, api)
         fake.script = ["Done. I created hello."]
         fake.truncated = True
@@ -210,10 +225,26 @@ async def test_truncated_reply_ends_with_max_tokens(tokenizer):
         if api == "anthropic":
             assert json.loads(events[-2][1])["delta"]["stop_reason"] == expect
         elif api == "responses":
-            assert json.loads(events[-1][1])["response"]["status"] == expect
+            assert events[-1][0] == "response.incomplete"
+            response = json.loads(events[-1][1])["response"]
+            assert response["status"] == expect and response["incomplete_details"]["reason"] == "max_output_tokens"
         else:
             finishes = [c["choices"][0]["finish_reason"] for _, d in events[:-1] for c in [json.loads(d)] if c["choices"] and c["choices"][0]["finish_reason"]]
             assert finishes == [expect]
+
+
+@pytest.mark.parametrize("api", list(APIS))
+async def test_truncated_thinking_keeps_raw_tokens_without_emitting_an_action(api, tokenizer):
+    shim, fake, client = make(tokenizer, api)
+    fake.thinking = ""
+    fake.truncated = True
+    fake.script = ["Maybe use <tool_call><function=example></function></tool_call>"]
+    async with client:
+        [step] = await play(client, api, SID, fake.script)
+    [record] = shim.close(SID)
+    assert record["text"] == tokenizer.decode(record["response_tokens"]) == fake.script[0]
+    assert record["tool_calls"] == [] and record["stop_reason"] == "length"
+    assert step["reply"] == {"text": "", "calls": []}
 
 
 async def test_turn_limit(tokenizer):
@@ -258,7 +289,7 @@ async def test_auxiliary_endpoints_and_recording(tokenizer):
         assert (await client.get("/health")).json() == {"status": "ok", "sessions": 1, "requests": 1}
     record = shim.close(SID)[0]
     assert seen == [record]
-    assert record["text"] == SCRIPT["anthropic"][0] and record["tool_calls"][0]["id"].startswith("call_")
+    assert record["text"] == THINKING + SCRIPT["anthropic"][0] and record["tool_calls"][0]["id"].startswith("call_")
     assert record["seconds"] >= 0
 
 

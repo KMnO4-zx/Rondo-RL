@@ -234,3 +234,5 @@ runs/
 swanlog/
 examples/*/tasks.jsonl
 examples/*/tasks.validation.jsonl
+
+datasets/
