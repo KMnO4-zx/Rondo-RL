@@ -28,6 +28,7 @@ class TrainConfig:
     save_every: int  # 每隔多少 step 存一次档（最后一步一定存），0 表示只在最后一步存
     resume: str | None  # 上次的 runs/<时间> 目录：从这里接着训
     swanlab: dict  # 原样展开成 swanlab.init 的关键字参数
+    thinking: bool = True  # Qwen chat template 是否开启思考；训练和评测共用
 
 
 def load(path) -> TrainConfig:

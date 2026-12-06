@@ -142,6 +142,7 @@ async def main(cfg) -> None:
         temperature=cfg.temperature,
         top_p=cfg.top_p,
         max_turns=cfg.max_turns,
+        thinking=cfg.thinking,
     )
     serve(shim)
     await loop(cfg, trainer, shim, run, run_dir, first_step)

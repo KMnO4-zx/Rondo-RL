@@ -181,6 +181,7 @@ def main() -> None:
         temperature=cfg.temperature,
         top_p=cfg.top_p,
         max_turns=cfg.max_turns,
+        thinking=cfg.thinking,
         keep_requests=True,  # 只 rollout 的时候把请求体也记下来
     )
     serve(shim, port=args.port)

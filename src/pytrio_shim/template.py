@@ -56,8 +56,10 @@ def text_turn_key(history, tools, content):
     return sha256(data.encode()).hexdigest()
 
 
-def render_prompt(tokenizer, messages, tools=(), memo=None, last=None) -> list[int]:
-    """这一轮请求 → prompt 的 token ids，结尾是 <think>\\n，Qwen 从这里开始思考。
+def render_prompt(tokenizer, messages, tools=(), memo=None, last=None, thinking=True) -> list[int]:
+    """这一轮请求 → prompt 的 token ids；thinking 控制是否开启 Qwen 思考。
+
+    开启时结尾是 <think>\\n，Qwen 从这里开始思考。
 
     memo 保存每轮的思考前缀和每次工具调用原文。harness 只回传公开回复，重建模型上下文时补回思考。
 
@@ -79,11 +81,12 @@ def render_prompt(tokenizer, messages, tools=(), memo=None, last=None) -> list[i
             calls = message.pop("tool_calls", [])
             key = calls[0]["id"] if calls else text_turn_key(messages[:index], tools, message["content"])
             if key in memo and all(c["id"] in memo for c in calls):
-                # 模板会 trim reasoning，并强制在闭合标签前后加换行。用临时标记保留采样的原始空白；
-                # 有新 user 消息时 Qwen 模板会省略旧思考，相应标记也不会出现在渲染结果里。
-                marker = uuid4().hex
-                message["reasoning_content"] = marker
-                prefixes[marker + "\n</think>\n\n"] = memo[key][0]
+                if thinking:
+                    # 模板会 trim reasoning，并强制在闭合标签前后加换行。用临时标记保留采样的原始空白；
+                    # 有新 user 消息时 Qwen 模板会省略旧思考，相应标记也不会出现在渲染结果里。
+                    marker = uuid4().hex
+                    message["reasoning_content"] = marker
+                    prefixes[marker + "\n</think>\n\n"] = memo[key][0]
                 if calls:
                     text = f"{message['content']}\n\n" if message["content"].strip() else ""
                     message["content"] = text + "\n".join(memo[c["id"]][1] for c in calls)
@@ -94,7 +97,7 @@ def render_prompt(tokenizer, messages, tools=(), memo=None, last=None) -> list[i
                 ]
         rendered.append(message)
     text = tokenizer.apply_chat_template(
-        rendered, tools=list(tools), add_generation_prompt=True, enable_thinking=True, tokenize=False
+        rendered, tools=list(tools), add_generation_prompt=True, enable_thinking=thinking, tokenize=False
     )
     for marker, prefix in prefixes.items():
         text = text.replace(marker, prefix, 1)

@@ -142,6 +142,11 @@ def test_text_of():
     assert template.text_of([{"type": "input_text", "text": "a"}, {"type": "input_image", "image_url": "x"}, {"type": "output_text", "text": "b"}]) == "a\nb"
 
 
+def test_thinking_can_be_disabled(tokenizer):
+    prompt = template.render_prompt(tokenizer, [{"role": "user", "content": "hi"}], thinking=False)
+    assert tokenizer.decode(prompt).endswith(GENERATION_HEADER + chr(10) + "</" + "think>" + chr(10) * 2)
+
+
 def test_no_tools_renders_without_the_tools_section(tokenizer):
     prompt = template.render_prompt(tokenizer, [{"role": "user", "content": "hi"}])
     assert tokenizer.decode(prompt) == "<|im_start|>user\nhi<|im_end|>\n" + GENERATION_HEADER

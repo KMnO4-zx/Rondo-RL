@@ -88,6 +88,18 @@ async def test_plain_reply_replays_the_sampled_reasoning_and_its_whitespace(toke
     assert trajectory.linked(first, second)
 
 
+async def test_thinking_can_be_disabled(tokenizer):
+    shim, fake, client = make(tokenizer, "chat", thinking=False)
+    fake.thinking = ""
+    async with client:
+        steps = await play(client, "chat", SID, SCRIPT["chat"])
+    requests = shim.close(SID)
+    assert [step["reply"]["text"] for step in steps] == [template.parse_tool_calls(answer)[0] for answer in SCRIPT["chat"]]
+    assert [request["text"] for request in requests] == SCRIPT["chat"]
+    assert tokenizer.decode(requests[0]["prompt_tokens"]).endswith(GENERATION_HEADER + chr(10) + "</" + "think>" + chr(10) * 2)
+    assert all(trajectory.linked(previous, current) for previous, current in zip(requests, requests[1:]))
+
+
 def check_anthropic(steps):
     for step in steps:
         events = read_sse(step["sse"])

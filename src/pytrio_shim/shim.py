@@ -41,6 +41,7 @@ class Shim:
     temperature: float = 1.0
     top_p: float = 1.0
     max_turns: int = 50  # 每个 session 最多请求这么多次
+    thinking: bool = True  # Qwen chat template 是否开启思考
     guest: bool = False  # 单独运行时用：没登记过的 session 也接待
     keep_requests: bool = False  # 把请求体也记进 Session（占内存；只 rollout 看轨迹时用）
     sessions: dict[str, Session] = field(default_factory=dict)
@@ -81,9 +82,12 @@ class Shim:
         )
         seq = response.sequences[0]
         text = self.tokenizer.decode(seq.tokens).split("<|im_end|>")[0]
-        # prompt 已提供 <think>。在闭合前截断时，整段都是思考，里面的工具示例也不应执行。
-        thought, closing, answer = text.partition("</think>")
-        prefix = thought + closing + answer[:len(answer) - len(answer.lstrip())]
+        if self.thinking:
+            # prompt 已提供 <think>。在闭合前截断时，整段都是思考，里面的工具示例也不应执行。
+            thought, closing, answer = text.partition("</think>")
+            prefix = thought + closing + answer[:len(answer) - len(answer.lstrip())]
+        else:
+            prefix, answer = "", text
         content, calls = template.parse_tool_calls(answer)
         for call in calls:
             call["id"] = f"call_{uuid4().hex[:24]}"
@@ -128,6 +132,7 @@ class Shim:
             *api.parse_request(body),
             session.memo,
             session.requests[-1] if session.requests else None,
+            thinking=self.thinking,
         )
         reply = {
             "id": uuid4().hex[:24],
@@ -173,7 +178,10 @@ def create_app(shim: Shim) -> FastAPI:
         # Claude Code 用它判断该不该压缩上下文。用的就是模型自己的 tokenizer，数出来是准的。
         session = shim.session(request)
         prompt = template.render_prompt(
-            shim.tokenizer, *anthropic.parse_request(await request.json()), session.memo
+            shim.tokenizer,
+            *anthropic.parse_request(await request.json()),
+            session.memo,
+            thinking=shim.thinking,
         )  # 只数个数：整段按规范分词数，不走 render_prompt 里回放采样 token 的那条路
         return {"input_tokens": len(prompt)}
 

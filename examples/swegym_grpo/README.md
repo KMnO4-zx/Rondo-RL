@@ -38,7 +38,7 @@ x86_64 Linux + Docker，再加一个 PyTRIO 账号。SwanLab 用来记训练曲�
 
 测试集有 15 道题。我们拿第 30 步和第 60 步的 Qwen3.5-4B 各跑一遍，每题试 16 次，每个检查点共 240 次尝试。Base 沿用之前在这组题上的成绩。
 
-下表来自关闭显式思考模式的实验。当前 shim 在 Qwen 的训练 rollout 和评测中都启用 thinking，每轮的 `max_tokens` 由思考、正文和工具调用共用。
+下表来自关闭显式思考模式的实验。示例配置通过 `config.yaml` 中的 `thinking` 控制训练和评测是否开启 thinking（默认 `true`）；开启时，每轮的 `max_tokens` 由思考、正文和工具调用共用。
 
 | Qwen3.5-4B | avg@16 · 通过的尝试 | pass@16 · 至少解出一次的题 |
 | --- | ---: | ---: |

@@ -11,6 +11,7 @@ concurrency: 32 # 服务器完整训练时，每步的 64 个 session 最多同�
 
 max_turns: 50 # 每个 session 最多请求模型这么多次
 max_tokens: 8192 # 每次回复最多生成多少 token
+thinking: true # 是否开启 Qwen thinking；训练和验证评测共用
 temperature: 1.0
 top_p: 1.0
 timeout: 2400 # 一个 session 最多跑 40 分钟

@@ -142,17 +142,29 @@ def stub_rollout(monkeypatch, rewards: list[float]) -> list[int]:
     return steps
 
 
+def test_thinking_is_loaded_from_config(tmp_path):
+    source = smoke_config("pi").path.read_text()
+    (tmp_path / "tasks.py").write_text("tasks = []\n")
+    path = tmp_path / "config.yaml"
+    path.write_text(source.replace("thinking: true", "thinking: false", 1))
+    assert config.load(path).thinking is False
+
+
 async def test_a_new_run_creates_a_lora_trainer_a_run_dir_and_a_new_experiment(tokenizer, tmp_path, monkeypatch):
     monkeypatch.setattr(rollout, "ROOT", tmp_path)
     cfg = offline(smoke_config("pi"), 2)
+    cfg.thinking = False
     cfg.save_every = 0  # 不按步存档：只有最后一步存一次
     service = FakeService(FakeTrainer(tokenizer, [script, script]))
     monkeypatch.setattr(trio, "ServiceClient", lambda: service)
     steps = stub_rollout(monkeypatch, [1.0, 0.0])
+    served = []
+    monkeypatch.setattr(train, "serve", lambda shim, port=9000: served.append(shim))
     inits, _ = record_swanlab(monkeypatch)
     await train.main(cfg)
 
     assert service.created == [("lora", config.MODEL)]
+    assert [shim.thinking for shim in served] == [False]
     [run_dir] = (tmp_path / "runs").iterdir()
     assert steps == [0, 1] and all((run_dir / f"step-{step:04d}").is_dir() for step in steps)
     assert [json.loads(line)["step"] for line in (run_dir / "checkpoints.jsonl").read_text().splitlines()] == [1]
