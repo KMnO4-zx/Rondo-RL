@@ -32,12 +32,12 @@ PYTHONPATH=src uv run python -m rondo.train examples/smoke/config.yaml
 
 | 选项 | 含义 |
 |---|---|
-| `--harness claude_code\|codex\|pi\|opencode\|dsh` | 换一个 harness，覆盖配置里的 `harness` |
+| `--harness claude_code\|codex\|kimi_code\|pi\|opencode\|dsh` | 换一个 harness，覆盖配置里的 `harness` |
 | `--sessions N` | 每道题几个 session，覆盖配置里的 `sessions_per_task` |
 | `--checkpoint <URI>` | 用某一步存档的权重采样。URI 在 `runs/<时间>/checkpoints.jsonl` 的 `weights` 里 |
 | `--port <端口>` | shim 监听的端口，默认 9000。两个评测同时跑（比如基座模型和训练后的权重各一份）就各给一个端口 |
 
-五个 harness 各跑一次，对比各自的 `*.request.json` 和 `*.trace.jsonl`，就能看到它们发给 shim 的请求有什么不同。
+六个 harness 各跑一次，对比各自的 `*.request.json` 和 `*.trace.jsonl`，就能看到它们发给 shim 的请求有什么不同。
 
 ## 结果在哪
 
@@ -89,7 +89,7 @@ train:  25%|██▌        | 1/4 [03:20<10:00, loss=0.52, reward=0.25]
 
 | 键 | 说明 |
 |---|---|
-| `harness` | `claude_code` / `codex` / `pi` / `opencode` / `dsh` |
+| `harness` | `claude_code` / `codex` / `kimi_code` / `pi` / `opencode` / `dsh` |
 | `sessions_per_task` | 每道题几个 session，也就是 GRPO 的组大小。组里有人对有人错才有梯度 |
 | `max_turns` | 每个 session 最多请求模型几次，到了 shim 就拒绝服务（HTTP 400），harness 随即结束 |
 | `max_tokens` | 每次回复最多生成多少 token |

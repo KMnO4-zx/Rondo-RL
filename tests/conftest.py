@@ -28,6 +28,7 @@ def fake_docker(tmp_path, monkeypatch):
         "docker": "fake_docker.py",
         "claude": "fake_harness.py",
         "codex": "fake_harness.py",
+        "kimi": "fake_harness.py",
         "pi": "fake_harness.py",
         "opencode": "fake_harness.py",
         "dsh": "fake_harness.py",

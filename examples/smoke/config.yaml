@@ -1,7 +1,7 @@
 # 冒烟：让 harness 在容器里完成一个小任务，只看流程通不通。
 # 每个键的含义见 src/rondo/config.py；路径都相对本目录。
 
-harness: claude_code # claude_code / codex / pi / opencode / dsh
+harness: claude_code # claude_code / codex / kimi_code / pi / opencode / dsh
 tasks: tasks.py
 
 steps: 4 # 训练多少步

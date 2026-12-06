@@ -1,10 +1,10 @@
-"""五张配方表：每个 harness 的环境变量 + 配置文件 + 命令行；还有下载 harness 本体和 Node。
+"""六张配方表：每个 harness 的环境变量 + 配置文件 + 命令行；还有下载 harness 本体和 Node。
 
-    python -m rondo.harness     把两份 Node、五个 harness 和 ripgrep 下载到 harnesses/。第一次运行前做一次；
+    python -m rondo.harness     把两份 Node、六个 harness 和 ripgrep 下载到 harnesses/。第一次运行前做一次；
                                 升级 harness 就改 harnesses/package.json 里的版本，再跑一遍
 
 harnesses/ 整个目录只读挂进每个容器的 /opt/rondo（见 box.py）：容器里不下载、不联网，换哪个任务镜像都一样。
-五个 harness 共同的约定：
+六个 harness 共同的约定：
 
 - 模型名只是个标签，shim 始终采样 PyTRIO 上的那一个模型。
 - API key 就是 session id，shim 靠它把请求归到 session。
@@ -44,7 +44,7 @@ def claude_code(sid: str, home: str, instruction: str):
         "DISABLE_TELEMETRY": "1",
         "IS_SANDBOX": "1",  # 容器里通常是 root；没有它 Claude Code 不接受 --dangerously-skip-permissions
     }
-    # 五个 harness 的命令都是任务在最后一个参数
+    # 六个 harness 的命令都是任务在最后一个参数
     command = [
         "claude", "-p", "--output-format", "stream-json", "--verbose", "--bare",
         "--dangerously-skip-permissions", instruction,
@@ -76,6 +76,46 @@ apps = false
     command = [
         "codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check",
         "--dangerously-bypass-approvals-and-sandbox", "--model", MODEL, "--", instruction,
+    ]
+    return env, files, command
+
+
+def kimi_code(sid: str, home: str, instruction: str):
+    """Kimi Code 使用 OpenAI Chat Completions。-p 非交互运行，自动审批常规工具；子 agent、联网和 skills 关闭。"""
+    env = {
+        "KIMI_CODE_HOME": f"{home}/kimi-code",
+        "RONDO_API_KEY": sid,
+        "KIMI_CODE_NO_AUTO_UPDATE": "1",
+        "KIMI_DISABLE_TELEMETRY": "1",
+    }
+    files = {
+        f"{home}/kimi-code/config.toml": f"""default_model = "rondo"
+auto_session_title = false
+merge_all_available_skills = false
+builtin_product_skills = false
+telemetry = false
+
+[providers.rondo]
+type = "openai"
+base_url = "{SHIM}/v1"
+api_key_env = "RONDO_API_KEY"
+
+[models.rondo]
+provider = "rondo"
+model = "{MODEL}"
+max_context_size = 262144
+capabilities = ["thinking", "tool_use"]
+
+[tools]
+disabled = ["Agent", "AgentSwarm", "WebSearch", "FetchURL", "Skill", "ReadMediaFile"]
+
+[watch]
+enabled = false
+""",
+    }
+    command = [
+        "kimi", "--output-format", "stream-json", "--skills-dir", f"{home}/kimi-code",
+        "--prompt", instruction,
     ]
     return env, files, command
 
@@ -140,7 +180,7 @@ def opencode(sid: str, home: str, instruction: str):
                     }
                 },
                 # 默认什么工具都给，只有 doom_loop 和 external_directory 要人批准（run 没人批准）。
-                # 子 agent（task）、联网抓网页、skills 不给：和另外三个 harness 的精简模式对齐，请求都属于同一条链
+                # 子 agent（task）、联网抓网页、skills 不给：和其他 harness 的精简模式对齐，请求都属于同一条链
                 "permission": {
                     "task": "deny",
                     "webfetch": "deny",
@@ -210,7 +250,7 @@ def dsh(sid: str, home: str, instruction: str):
                     },
                 },
                 {"id": "agent-default-model", "config": {"provider": "rondo", "model": MODEL}},
-                # 精简模式，和另外四个 harness 对齐：子 agent、联网、skills 不给，请求都属于同一条链
+                # 精简模式，和其他 harness 对齐：子 agent、联网、skills 不给，请求都属于同一条链
                 *[
                     {"id": row, "disabled": True}
                     for row in (
@@ -244,7 +284,7 @@ def dsh(sid: str, home: str, instruction: str):
     return env, files, command
 
 
-RECIPES = {"claude_code": claude_code, "codex": codex, "pi": pi, "opencode": opencode, "dsh": dsh}
+RECIPES = {"claude_code": claude_code, "codex": codex, "kimi_code": kimi_code, "pi": pi, "opencode": opencode, "dsh": dsh}
 
 
 def script(name: str, sid: str, task: dict) -> str:
@@ -263,7 +303,7 @@ def script(name: str, sid: str, task: dict) -> str:
 
 
 def install() -> None:
-    """下载两份 Node、五个 harness 和 ripgrep。要在 linux-x64 + glibc 的机器上做：npm 按当前系统挑平台包。"""
+    """下载两份 Node、六个 harness 和 ripgrep。要在 linux-x64 + glibc 的机器上做：npm 按当前系统挑平台包。"""
     for version, name in ((NODE, "node"), (NODE24, "node24")):
         target = HARNESSES / name
         target.mkdir(parents=True, exist_ok=True)
