@@ -1,7 +1,7 @@
 # SWE-Gym + GRPO。按 README 跑 prepare.py，跳过 MONAI 的 53 道题，用剩下 10 个仓库的 240 道训练。
 # 每个键的含义见 src/rondo/config.py；路径都相对本目录。
 
-harness: codex # claude_code / codex / pi / opencode / dsh
+harness: codex # claude_code / codex / kimi_code / pi / opencode / dsh
 tasks: tasks_240.py # 从 tasks.jsonl 读取完整训练题集
 
 steps: 60 # 240 道题打乱一次，每步顺序取 4 道，刚好一轮

@@ -1,5 +1,5 @@
 """rollout 端到端（离线）：假的 docker + 假的 harness + 假的 sampler，
-把"开容器 → harness 和 shim 对话 → 评分 → 关容器 → 写轨迹"整条走一遍，五个 harness 各一次。"""
+把"开容器 → harness 和 shim 对话 → 评分 → 关容器 → 写轨迹"整条走一遍，六个 harness 各一次。"""
 
 import asyncio
 import json

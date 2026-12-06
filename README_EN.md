@@ -6,7 +6,16 @@
 
 <p align="center"><a href="./README.md" lang="zh-CN">简体中文</a> · <strong>English</strong></p>
 
-After reading about NVIDIA’s [Polar](https://github.com/NVIDIA-NeMo/ProRL-Agent-Server), I built Rondo-RL with [PyTRIO](https://docs.pytrio.com) to train language models through coding agent harnesses. Codex, Claude Code, pi, OpenCode, and DeepSeek Harness all plug into the same training loop. The [core implementation](src/) is **1,577 lines of Python**, including comments and blank lines.
+<p align="center">
+  <a href="https://github.com/openai/codex"><img src="assets/harnesses/codex.png" alt="Codex" title="Codex" width="48" height="48"></a>
+  <a href="https://github.com/anthropics/claude-code"><img src="assets/harnesses/claude-code.png" alt="Claude Code" title="Claude Code" width="48" height="48"></a>
+  <a href="https://github.com/badlogic/pi-mono"><img src="assets/harnesses/pi.png" alt="pi" title="pi" width="48" height="48"></a>
+  <a href="https://github.com/anomalyco/opencode"><img src="assets/harnesses/opencode.png" alt="OpenCode" title="OpenCode" width="48" height="48"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="assets/harnesses/deepseek-harness.png" alt="DeepSeek Harness" title="DeepSeek Harness" width="48" height="48"></a>
+  <a href="https://www.kimi.com/code"><img src="assets/harnesses/kimi-code.png" alt="Kimi Code" title="Kimi Code" width="48" height="48"></a>
+</p>
+
+After reading about NVIDIA’s [Polar](https://github.com/NVIDIA-NeMo/ProRL-Agent-Server), I built Rondo-RL with [PyTRIO](https://docs.pytrio.com) to train language models through coding agent harnesses. Codex, Claude Code, pi, OpenCode, DeepSeek Harness, Kimi Code all plug into the same training loop. The [core implementation](src/) is **1,577 lines of Python**, including comments and blank lines.
 
 In a rondo, the main theme keeps coming back. That’s how I want the model to learn. It runs a rollout through the harness, learns from the reward, and returns to the environment with an updated policy to try again.
 
@@ -20,7 +29,7 @@ The training example is [SWE-Gym](examples/swegym_grpo/README.md) (in Chinese). 
   <img src="assets/architecture-en.svg" width="90%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="The Rondo-RL harness training loop. Codex edits code in Docker, Rondo records model calls and tests the patch, and PyTRIO updates the LoRA weights for the next rollout. The figure also compares Python line counts for the Rondo-RL, verl and AReaL packages.">
 </p>
 
-Rondo-RL’s core is just **1,577 lines of Python**, about **1.37%** of the line count of verl’s core package (114,951 lines) and **0.95%** of AReaL’s (165,262 lines). The counts include comments and blank lines, with external harness code counted separately. The five launch functions in `harness.py` show how to add a harness, and `eval.py` defines how patches are scored. You can change either part and reuse the existing training loop.
+Rondo-RL’s core is just **1,577 lines of Python**, about **1.37%** of the line count of verl’s core package (114,951 lines) and **0.95%** of AReaL’s (165,262 lines). The counts include comments and blank lines, with external harness code counted separately. The six launch functions in `harness.py` show how to add a harness, and `eval.py` defines how patches are scored. You can change either part and reuse the existing training loop.
 
 <p align="center">
   <img src="assets/policy-update-en.svg" width="90%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="Rondo-RL updates its policy using the per-token log probabilities PyTRIO returns during sampling. Depending on the configuration, verl and AReaL can reuse those values or have the trainer recompute log probabilities for the same tokens under the proximal policy.">
@@ -33,18 +42,18 @@ When a harness asks the model for a reply, PyTRIO returns the generated tokens a
 ```text
 Rondo-RL/
 ├── pyproject.toml / uv.lock / .python-version   Dependencies and Python version, managed by uv
-├── harnesses/                 Pins for all five harnesses and their downloaded tools and runtimes
+├── harnesses/                 Pins for all six harnesses and their downloaded tools and runtimes
 ├── src/
 │   ├── pytrio_shim/           Exposes a PyTRIO model through three APIs
 │   │   ├── anthropic.py       Anthropic Messages for Claude Code
 │   │   ├── responses.py       OpenAI Responses for Codex
-│   │   ├── chat.py            Chat Completions for pi, OpenCode, and dsh
+│   │   ├── chat.py            Chat Completions for Kimi Code, pi, OpenCode, and dsh
 │   │   ├── template.py        Renders prompts and parses tool calls
 │   │   ├── shim.py            Routes requests, samples responses, and records each session
 │   │   └── __main__.py        Runs the gateway on its own
 │   └── rondo/                 Agent RL training loop
 │       ├── train.py           Syncs weights, runs rollouts and updates, saves and resumes training
-│       ├── harness.py         Downloads and configures the five harnesses
+│       ├── harness.py         Downloads and configures the six harnesses
 │       ├── box.py             Starts and cleans up a container for each session
 │       ├── rollout.py         Runs harness sessions in parallel and collects traces and scores
 │       ├── eval.py            Runs the task’s tests and returns a reward of 0 or 1

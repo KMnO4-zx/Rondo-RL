@@ -1,4 +1,4 @@
-"""假的 harness（离线测试用）：名字叫 claude / codex / pi / opencode / dsh，按各自的 API 规范和 shim 走一个两轮的工具循环。
+"""假的 harness（离线测试用）：名字叫 claude / codex / kimi / pi / opencode / dsh，按各自的 API 规范和 shim 走一个两轮的工具循环。
 
 第 1 轮：发任务 → shim 回一个 write_file 的工具调用 → 按模式执行；
 第 2 轮：带上工具结果再发 → shim 回一句话 → 往 stdout 打一行 JSON，退出。
@@ -33,6 +33,11 @@ def target(name: str) -> tuple[str, str, str]:
         with open(f"{os.environ['CODEX_HOME']}/config.toml", "rb") as f:
             base = tomllib.load(f)["model_providers"]["rondo"]["base_url"]
         return "responses", base, os.environ["RONDO_API_KEY"]
+    if name == "kimi":
+        with open(f"{os.environ['KIMI_CODE_HOME']}/config.toml", "rb") as f:
+            provider = tomllib.load(f)["providers"]["rondo"]
+        assert provider["api_key_env"] == "RONDO_API_KEY"
+        return "chat", provider["base_url"], os.environ["RONDO_API_KEY"]
     if name == "opencode":
         with open(f"{os.environ['HOME']}/.config/opencode/opencode.json") as f:
             options = json.load(f)["provider"]["rondo"]["options"]

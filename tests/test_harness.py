@@ -16,11 +16,12 @@ ROOT = Path(__file__).parents[1]
 SID = "a1b2c3-0000-00-00"
 NASTY = 'Fix "this" `now`; $(rm -rf /) \n第二行 \\ 100%\n'  # 任务里的引号、反引号、美元、换行都要原样传到
 TASK = {"instruction": NASTY, "repo": "/work", "setup": "mkdir -p /work"}
-BIN = {"claude_code": "claude", "codex": "codex", "pi": "pi", "opencode": "bash", "dsh": "bash"}
+BIN = {"claude_code": "claude", "codex": "codex", "kimi_code": "kimi", "pi": "pi", "opencode": "bash", "dsh": "bash"}
 HOME = f"/home/rondo/{SID}"
 FILES = {
     "claude_code": [],
     "codex": ["codex/config.toml"],
+    "kimi_code": ["kimi-code/config.toml"],
     "pi": [".pi/agent/models.json"],
     "opencode": [
         ".config/opencode/opencode.json",
@@ -29,10 +30,11 @@ FILES = {
     ],
     "dsh": ["dsh/cordis.patch.yml"],
 }
-# session id 是交给 harness 的 API key：Claude Code、Codex、OpenCode、DeepSeek Harness 从环境变量读，pi 从配置文件读
+# session id 是交给 harness 的 API key：Claude Code 用专用环境变量，Codex、Kimi Code、OpenCode、DeepSeek Harness 用 RONDO_API_KEY，pi 从配置文件读
 KEY = {
     "claude_code": f"export ANTHROPIC_API_KEY={SID}",
     "codex": f"export RONDO_API_KEY={SID}",
+    "kimi_code": f"export RONDO_API_KEY={SID}",
     "pi": f'"apiKey": "{SID}"',
     "opencode": f"export RONDO_API_KEY={SID}",
     "dsh": f"export RONDO_API_KEY={SID}",
@@ -73,6 +75,32 @@ def test_recipes_pin_the_harness_down():
     assert (codex["model_provider"], provider["wire_api"], provider["env_key"]) == ("rondo", "responses", "RONDO_API_KEY")
     assert provider["base_url"] == f"{harness.SHIM}/v1" and env == {"CODEX_HOME": f"{home}/codex", "RONDO_API_KEY": SID}
     assert command[-2:] == ["--", "t"] and "--json" in command
+
+    env, files, command = harness.kimi_code(SID, home, "t")
+    kimi = tomllib.loads(files[f"{home}/kimi-code/config.toml"])
+    assert env == {
+        "KIMI_CODE_HOME": f"{home}/kimi-code",
+        "RONDO_API_KEY": SID,
+        "KIMI_CODE_NO_AUTO_UPDATE": "1",
+        "KIMI_DISABLE_TELEMETRY": "1",
+    }
+    assert kimi["default_model"] == "rondo" and kimi["auto_session_title"] is False
+    assert kimi["providers"]["rondo"] == {
+        "type": "openai",
+        "base_url": f"{harness.SHIM}/v1",
+        "api_key_env": "RONDO_API_KEY",
+    }
+    assert kimi["models"]["rondo"] == {
+        "provider": "rondo",
+        "model": harness.MODEL,
+        "max_context_size": 262144,
+        "capabilities": ["thinking", "tool_use"],
+    }
+    assert kimi["tools"]["disabled"] == ["Agent", "AgentSwarm", "WebSearch", "FetchURL", "Skill", "ReadMediaFile"]
+    assert (kimi["merge_all_available_skills"], kimi["builtin_product_skills"], kimi["telemetry"]) == (False, False, False)
+    assert command == [
+        "kimi", "--output-format", "stream-json", "--skills-dir", f"{home}/kimi-code", "--prompt", "t",
+    ]
 
     env, files, command = harness.pi(SID, home, "t")
     provider = json.loads(files[f"{home}/.pi/agent/models.json"])["providers"]["rondo"]
