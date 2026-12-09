@@ -40,10 +40,12 @@ def turn(r: dict) -> dict:
     """轨迹文件里的一行：去掉 token 和 logprobs，只留人读的字段。"""
     return {
         "turn": r["turn"],
-        "prompt_tokens": len(r["prompt_tokens"]),
+        "prompt_tokens": r.get("prompt_length", len(r["prompt_tokens"])),
         "response_tokens": len(r["response_tokens"]),
         "seconds": r["seconds"],
         "stop_reason": r["stop_reason"],
+        "reasoning_tokens": r.get("reasoning_tokens"),
+        "forced_close": r.get("forced_close", False),
         "text": r["text"],
         "tool_calls": [{"name": c["name"], "arguments": c["arguments"]} for c in r["tool_calls"]],
     }
@@ -59,7 +61,7 @@ async def session(item: dict, cfg, shim: Shim, out_dir: Path, semaphore) -> dict
         try:
             await asyncio.shield(starting)
             code, out, err, timed_out = await asyncio.to_thread(
-                box.run, sid, harness.script(item["harness"], sid, task), cfg.timeout
+                box.run, sid, harness.script(item["harness"], sid, task, cfg.mcp), cfg.timeout
             )
             if out:
                 (out_dir / f"{sid}.harness.jsonl").write_text(out)
@@ -182,6 +184,7 @@ def main() -> None:
         top_p=cfg.top_p,
         max_turns=cfg.max_turns,
         thinking=cfg.thinking,
+        reasoning_budget=cfg.reasoning_budget,
         keep_requests=True,  # 只 rollout 的时候把请求体也记下来
     )
     serve(shim, port=args.port)

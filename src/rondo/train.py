@@ -143,6 +143,7 @@ async def main(cfg) -> None:
         top_p=cfg.top_p,
         max_turns=cfg.max_turns,
         thinking=cfg.thinking,
+        reasoning_budget=cfg.reasoning_budget,
     )
     serve(shim)
     await loop(cfg, trainer, shim, run, run_dir, first_step)

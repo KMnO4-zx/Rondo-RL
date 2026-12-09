@@ -12,15 +12,55 @@ _PARAM = re.compile(r"<parameter=(.*?)>\s*(.*?)\s*</parameter>", re.S)
 
 
 def text_of(content) -> str:
-    """字符串、内容块列表或 null → 纯文本。只取文字块（text / input_text / output_text），图片丢弃。
+    """字符串、内容块列表或 null → 纯文本；图文消息由 content_of 保留图片。
     带工具调用的 assistant 消息、没有正文的 tool 消息，content 常常是 null（pi、Codex 都这么发）。"""
     if content is None:
         return ""
     if isinstance(content, str):
         return content
     return "\n".join(
-        p["text"] for p in content if p.get("type") in ("text", "input_text", "output_text")
+        p if isinstance(p, str) else p["text"]
+        for p in content
+        if isinstance(p, str) or p.get("type") in ("text", "input_text", "output_text")
     )
+
+
+def _image_content(part) -> bool:
+    if not isinstance(part, dict) or part.get("type") not in ("image", "image_url", "input_image"):
+        return False
+    source = part.get("source")
+    return not isinstance(source, dict) or source.get("type") == "base64"
+
+
+def content_of(content):
+    """API 内容块 → Qwen 模板内容；保留图片及其与文字的相对顺序。"""
+    if content is None or isinstance(content, str):
+        return content or ""
+    if not any(_image_content(part) for part in content):
+        return text_of(content)
+    blocks = []
+    for part in content:
+        if isinstance(part, str):
+            blocks.append({"type": "text", "text": part})
+            continue
+        kind = part.get("type")
+        if kind in ("text", "input_text", "output_text"):
+            blocks.append({"type": "text", "text": part["text"]})
+            continue
+        if not _image_content(part):
+            continue
+        source = part.get("source")
+        if isinstance(source, dict):
+            value = f"data:{source['media_type']};base64,{source['data']}"
+        elif part.get("data") is not None:
+            mime = part.get("mimeType", part.get("mime_type", "image/png"))
+            value = f"data:{mime};base64,{part['data']}"
+        else:
+            value = part.get("image_url", part.get("image"))
+            if isinstance(value, dict):
+                value = value["url"]
+        blocks.append({"type": "image", "image": value})
+    return blocks
 
 
 def parse_tool_calls(text: str) -> tuple[str, list[dict]]:

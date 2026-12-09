@@ -3,7 +3,7 @@
 import json
 import re
 
-from pytrio_shim.template import text_of
+from pytrio_shim.template import content_of, text_of
 
 # Claude Code 的 system 第一行是计费头，里面的 cch= 哈希每次请求都变。不剥掉的话，
 # 每一轮的 prompt 从第一个 token 就不同，多轮永远接不成一条链。
@@ -44,12 +44,7 @@ def parse_request(body):
                 if b["type"] in ("tool_result", "text")
             ]
         else:
-            messages.append(
-                {
-                    "role": "user",
-                    "content": "\n".join(b["text"] for b in blocks if b["type"] == "text"),
-                }
-            )
+            messages.append({"role": "user", "content": content_of(blocks)})
     tools = [
         {
             "type": "function",
@@ -65,9 +60,13 @@ def parse_request(body):
     return messages, tools
 
 
-def _result(block) -> str:
-    text = text_of(block.get("content") or "")
-    return f"[Tool Error] {text}" if block.get("is_error") else text
+def _result(block):
+    content = content_of(block.get("content") or "")
+    if not block.get("is_error"):
+        return content
+    if isinstance(content, str):
+        return f"[Tool Error] {content}"
+    return [{"type": "text", "text": "[Tool Error]"}, *content]
 
 
 def sse(event) -> str:

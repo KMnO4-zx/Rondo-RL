@@ -89,7 +89,10 @@ class FakeSampler:
         self.cut = None
 
     async def sample_async(self, prompt, sampling_params):
-        text = self.script(len(self.calls), self.tokenizer.decode(prompt.to_ints())) if callable(self.script) else self.script[len(self.calls)]
+        text_tokens = []
+        for chunk in prompt.chunks:
+            text_tokens += self.tokenizer.encode("<|image_pad|>", add_special_tokens=False) if chunk.type == "image" else chunk.tokens
+        text = self.script(len(self.calls), self.tokenizer.decode(text_tokens)) if callable(self.script) else self.script[len(self.calls)]
         text = self.thinking + text
         pieces = text.replace(self.cut, self.cut[0] + "\x00" + self.cut[1]).split("\x00") if self.cut else [text]
         tokens = [t for piece in pieces for t in self.tokenizer.encode(piece, add_special_tokens=False)]
@@ -100,7 +103,7 @@ class FakeSampler:
         if self.gate:
             await self.gate.wait()
         self.calls.append(
-            {"prompt": prompt.to_ints(), "params": sampling_params, "tokens": tokens}
+            {"prompt": text_tokens, "params": sampling_params, "tokens": tokens}
         )
         return SampleResponse(
             sequences=[

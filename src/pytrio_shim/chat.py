@@ -2,24 +2,38 @@
 
 import json
 
-from pytrio_shim.template import text_of
+from pytrio_shim.template import content_of
 
 TAIL = "data: [DONE]\n\n"
 
 
 def parse_request(body):
-    """请求 → (messages, tools)。本来就是 chat 格式，几乎直通：内容块拍平成文字，工具调用拍平。"""
+    """请求 → (messages, tools)。保留图文内容块，工具调用拍平。"""
     messages = []
     for m in body["messages"]:
         message = {
             "role": "system" if m["role"] == "developer" else m["role"],
-            "content": text_of(m["content"]),
+            "content": content_of(m["content"]),
         }
         if m.get("tool_calls"):
             message["tool_calls"] = [
                 {"id": c["id"], "name": c["function"]["name"], "arguments": c["function"]["arguments"]}
                 for c in m["tool_calls"]
             ]
+        content = message["content"]
+        if (
+            message["role"] == "user"
+            and messages
+            and messages[-1]["role"] == "tool"
+            and isinstance(content, list)
+            and content
+            and all(part["type"] == "image" for part in content)
+        ):
+            previous = messages[-1]["content"]
+            if isinstance(previous, str):
+                previous = [{"type": "text", "text": previous}] if previous else []
+            messages[-1]["content"] = previous + content
+            continue
         messages.append(message)
     tools = [t for t in body.get("tools", []) if t["type"] == "function"]
     return messages, tools
