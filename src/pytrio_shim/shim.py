@@ -15,7 +15,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from pytrio_shim import anthropic, chat, responses, template
+from pytrio_shim import anthropic, chat, multimodal, responses, template
 
 FRONTENDS = {"/v1/messages": anthropic, "/v1/responses": responses, "/v1/chat/completions": chat}
 SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
@@ -33,6 +33,16 @@ class Session:
 
 
 @dataclass
+class Generation:
+    tokens: list[int]
+    logprobs: list[float]
+    stop_reason: str
+    train_mask: list[bool]
+    reasoning_tokens: int | None = None
+    forced_close: bool = False
+
+
+@dataclass
 class Shim:
     sampler: object  # trio.SamplingClient；train.py 每一步换成带最新权重的
     tokenizer: object
@@ -42,6 +52,8 @@ class Shim:
     top_p: float = 1.0
     max_turns: int = 50  # 每个 session 最多请求这么多次
     thinking: bool = True  # Qwen chat template 是否开启思考
+    reasoning_budget: int | None = None  # 思考 token 上限；None 表示单次采样，不主动闭合
+    image_processor: object = None  # 默认按 tokenizer 的基座模型懒加载；测试可注入
     guest: bool = False  # 单独运行时用：没登记过的 session 也接待
     keep_requests: bool = False  # 把请求体也记进 Session（占内存；只 rollout 看轨迹时用）
     sessions: dict[str, Session] = field(default_factory=dict)
@@ -54,6 +66,14 @@ class Shim:
             top_p=self.top_p,
             stop=[template.IM_END],
         )
+        self.images = multimodal.ImageEncoder(self.tokenizer, self.image_processor)
+        self.think_end = None
+        if self.reasoning_budget is not None:
+            assert type(self.reasoning_budget) is int and 0 < self.reasoning_budget < self.max_tokens
+            assert self.thinking, "reasoning_budget requires thinking=True"
+            marker = self.tokenizer.encode("</think>", add_special_tokens=False)
+            assert len(marker) == 1
+            self.think_end = marker[0]
 
     def open(self, sid: str) -> Session:
         self.sessions[sid] = Session(sid)
@@ -74,14 +94,67 @@ class Shim:
             raise HTTPException(401, f"unknown session {sid!r}")
         return self.sessions[sid]
 
-    async def sample(self, session: Session, prompt: list[int], api, body: dict) -> dict:
-        """PyTRIO 采样 → 这条请求的回复；同时把 prompt / response 的 token 和 logprobs 记下来。"""
-        start = time.time()
+    async def sample_once(self, prompt: multimodal.RenderedPrompt, params) -> object:
         response = await self.sampler.sample_async(
-            trio.ModelInput.from_ints(prompt), sampling_params=self.params
+            prompt.model_input, sampling_params=params
         )
-        seq = response.sequences[0]
-        text = self.tokenizer.decode(seq.tokens).split("<|im_end|>")[0]
+        assert response.input_tokens == len(prompt), (
+            f"prompt length mismatch: local={len(prompt)}, remote={response.input_tokens}"
+        )
+        return response.sequences[0]
+
+    async def generate(self, prompt: multimodal.RenderedPrompt) -> Generation:
+        if self.reasoning_budget is None:
+            seq = await self.sample_once(prompt, self.params)
+            return Generation(
+                list(seq.tokens), list(seq.logprobs), seq.stop_reason, [True] * len(seq.tokens)
+            )
+
+        first_params = self.params.model_copy(
+            update={
+                "max_tokens": self.reasoning_budget,
+                "stop": [self.think_end, template.IM_END],
+            }
+        )
+        first = await self.sample_once(prompt, first_params)
+        tokens, logprobs = list(first.tokens), list(first.logprobs)
+        close = tokens.index(self.think_end) if self.think_end in tokens else None
+        reasoning_tokens = close if close is not None else len(tokens)
+        if close is not None:
+            tokens = tokens[: close + 1]
+            logprobs = logprobs[: close + 1]
+        elif first.stop_reason == "stop" and tokens and tokens[-1] == template.IM_END:
+            return Generation(
+                tokens, logprobs, first.stop_reason, [True] * len(tokens), reasoning_tokens
+            )
+
+        train_mask = [True] * len(tokens)
+        forced_close = False
+        if close is None:
+            tokens.append(self.think_end)
+            logprobs.append(0.0)
+            train_mask.append(False)
+            forced_close = first.stop_reason == "length"
+
+        remaining = self.max_tokens - len(tokens)
+        second_params = self.params.model_copy(update={"max_tokens": remaining})
+        second = await self.sample_once(prompt.extend(tokens), second_params)
+        return Generation(
+            tokens + list(second.tokens),
+            logprobs + list(second.logprobs),
+            second.stop_reason,
+            train_mask + [True] * len(second.tokens),
+            reasoning_tokens,
+            forced_close,
+        )
+
+    async def sample(self, session: Session, prompt, api, body: dict) -> dict:
+        """PyTRIO 采样 → 这条请求的回复；同时把 prompt / response 的 token 和 logprobs 记下来。"""
+        if isinstance(prompt, list):
+            prompt = multimodal.RenderedPrompt.text(prompt)
+        start = time.time()
+        generated = await self.generate(prompt)
+        text = self.tokenizer.decode(generated.tokens).split("<|im_end|>")[0]
         if self.thinking:
             # prompt 已提供 <think>。在闭合前截断时，整段都是思考，里面的工具示例也不应执行。
             thought, closing, answer = text.partition("</think>")
@@ -99,14 +172,19 @@ class Shim:
             {
                 "api": api.__name__.rsplit(".", 1)[-1],
                 "turn": len(session.requests) + 1,
-                "prompt_tokens": prompt,
-                "response_tokens": seq.tokens,
-                "logprobs": seq.logprobs,
-                "stop_reason": seq.stop_reason,
+                "prompt_tokens": prompt.tokens,
+                "prompt_length": len(prompt),
+                "response_tokens": generated.tokens,
+                "response_train_mask": generated.train_mask,
+                "logprobs": generated.logprobs,
+                "stop_reason": generated.stop_reason,
+                "reasoning_tokens": generated.reasoning_tokens,
+                "forced_close": generated.forced_close,
                 "text": text,
                 "tool_calls": calls,
                 "seconds": round(time.time() - start, 2),
             }
+            | ({"prompt_layout": prompt.layout} if prompt.has_images else {})
             | ({"body": body} if self.keep_requests else {})
         )
         if self.on_request:
@@ -114,8 +192,8 @@ class Shim:
         return {
             "text": content,
             "calls": calls,
-            "output_tokens": len(seq.tokens),
-            "finish": "stop" if seq.stop_reason == "stop" else "length",
+            "output_tokens": len(generated.tokens),
+            "finish": "stop" if generated.stop_reason == "stop" else "length",
         }
 
     async def handle(self, api, request: Request) -> StreamingResponse:
@@ -127,9 +205,12 @@ class Shim:
             )
         body = await request.json()
         # 上一轮采样出来的 token 原样留在这一轮 prompt 的开头（harness 没改写历史的话），见 render_prompt
-        prompt = template.render_prompt(
+        messages, tools = api.parse_request(body)
+        prompt = multimodal.render_input(
             self.tokenizer,
-            *api.parse_request(body),
+            self.images,
+            messages,
+            tools,
             session.memo,
             session.requests[-1] if session.requests else None,
             thinking=self.thinking,
@@ -177,12 +258,15 @@ def create_app(shim: Shim) -> FastAPI:
     async def count_tokens(request: Request):
         # Claude Code 用它判断该不该压缩上下文。用的就是模型自己的 tokenizer，数出来是准的。
         session = shim.session(request)
-        prompt = template.render_prompt(
+        messages, tools = anthropic.parse_request(await request.json())
+        prompt = multimodal.render_input(
             shim.tokenizer,
-            *anthropic.parse_request(await request.json()),
+            shim.images,
+            messages,
+            tools,
             session.memo,
             thinking=shim.thinking,
-        )  # 只数个数：整段按规范分词数，不走 render_prompt 里回放采样 token 的那条路
+        )  # 只数个数：整段按规范分词数，不走回放采样 token 的那条路
         return {"input_tokens": len(prompt)}
 
     @app.get("/v1/models")

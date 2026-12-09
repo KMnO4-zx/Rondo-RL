@@ -2,7 +2,7 @@
 
 import json
 
-from pytrio_shim.template import text_of
+from pytrio_shim.template import content_of
 
 TAIL = ""
 
@@ -21,7 +21,7 @@ def parse_request(body):
         if kind == "message":
             # developer / system 消息在模板里只能放开头，一律当 user 消息
             role = "user" if item["role"] in ("developer", "system") else item["role"]
-            text = text_of(item["content"])
+            text = content_of(item["content"])
             if text or role != "assistant":
                 messages.append({"role": role, "content": text})
         elif kind == "function_call":
@@ -39,7 +39,7 @@ def parse_request(body):
                 }
             )
         elif kind == "function_call_output":
-            messages.append({"role": "tool", "content": text_of(item["output"])})
+            messages.append({"role": "tool", "content": content_of(item["output"])})
     tools = [
         {
             "type": "function",

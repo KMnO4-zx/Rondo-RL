@@ -29,6 +29,8 @@ class TrainConfig:
     resume: str | None  # 上次的 runs/<时间> 目录：从这里接着训
     swanlab: dict  # 原样展开成 swanlab.init 的关键字参数
     thinking: bool = True  # Qwen chat template 是否开启思考；训练和评测共用
+    reasoning_budget: int | None = None  # 思考 token 上限；必须小于 max_tokens，null 表示不主动闭合
+    mcp: dict | None = None  # 可选远程 MCP：{名字: {url, headers}}；task["mcp"] 可覆盖
 
 
 def load(path) -> TrainConfig:

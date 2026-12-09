@@ -7,6 +7,8 @@
 行为由环境变量 FAKE_AGENT_MODES 决定（JSON，按 session id 的最后两位查）：
     solve  把文件写出来（任务完成）     idle   工具调用失败，什么都不改
     crash  和 solve 一样把文件写出来，但最后以退出码 3 结束     hang  第 1 轮之后卡住，直到被杀
+
+FAKE_AGENT_IMAGE 设为 data URI 时，第二轮按当前 harness 的原生协议在工具结果里带回图片。
 """
 
 import json
@@ -65,6 +67,33 @@ def ask(api: str, base: str, key: str, body: dict) -> dict:
         return APIS[api]["reply"](read_sse(response.read().decode()))
 
 
+def add_image(name: str, api: str, request: dict, text: str, uri: str) -> dict:
+    header, data = uri.split(",", 1)
+    mime = header[5:].removesuffix(";base64")
+    if api == "responses":
+        request["input"][-1]["output"] = [
+            {"type": "text", "text": text},
+            {"type": "image", "data": data, "mimeType": mime},
+        ]
+    elif api == "anthropic":
+        result = next(block for block in request["messages"][-1]["content"] if block["type"] == "tool_result")
+        result["content"] = [
+            {"type": "text", "text": text},
+            {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}},
+        ]
+    elif name in ("kimi", "opencode"):
+        request["messages"][-1]["content"] = [
+            {"type": "text", "text": text},
+            {"type": "image_url", "image_url": {"url": uri}},
+        ]
+    else:
+        request["messages"].append({
+            "role": "user",
+            "content": [{"type": "image_url", "image_url": {"url": uri}}],
+        })
+    return request
+
+
 def main() -> None:
     name = os.environ["FAKE_PROCESS"]
     api, base, key = target(name)
@@ -83,7 +112,10 @@ def main() -> None:
         result = f"wrote {arguments['path']}"
     else:
         result = "[Tool Error] permission denied"
-    reply = ask(api, base, key, APIS[api]["next"](request, reply, [result]))
+    following = APIS[api]["next"](request, reply, [result])
+    if image := os.environ.get("FAKE_AGENT_IMAGE"):
+        following = add_image(name, api, following, result, image)
+    reply = ask(api, base, key, following)
     task = sys.stdin.read() if name in ("opencode", "dsh") else sys.argv[-1]  # OpenCode、dsh 的任务从 stdin 来
     print(json.dumps({"type": "result", "mode": mode, "text": reply["text"], "task": task}))
     sys.exit(3 if mode == "crash" else 0)

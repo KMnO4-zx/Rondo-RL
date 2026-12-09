@@ -213,7 +213,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</metadata>
   <path fill="none" stroke="#dcdce5" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" d="M46 491 H914"/>
   <text x="46" y="525" fill="#191920" font-size="21" text-anchor="start">How much code lives in each project?</text>
   <text x="914" y="525" fill="#555665" font-size="15" text-anchor="end">Python lines in the main packages</text>
-  <text x="46" y="570" fill="#584dd4" font-size="23" text-anchor="start">Rondo-RL   1,577!</text>
+  <text x="46" y="570" fill="#584dd4" font-size="23" text-anchor="start">Rondo-RL   2,090!</text>
   <text x="47" y="597" fill="#555665" font-size="15" text-anchor="start">src/  ·  4380a23</text>
   <text x="366" y="570" fill="#191920" font-size="23" text-anchor="start">verl   114,951</text>
   <text x="367" y="597" fill="#555665" font-size="15" text-anchor="start">verl/  ·  ad1bc16</text>

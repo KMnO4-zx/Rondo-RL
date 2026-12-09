@@ -28,7 +28,7 @@ OPENCODE = "1.19.6"  # 和 harnesses/package.json 里 pin 的 opencode-linux-x64
 RIPGREP = "15.1.0"  # OpenCode 的 glob / grep 工具要用 ripgrep，它自己不带；版本和 OpenCode 会去 GitHub 下载的那个一致
 
 
-def claude_code(sid: str, home: str, instruction: str):
+def claude_code(sid: str, home: str, instruction: str, mcp=None):
     """Claude Code 使用 Anthropic Messages 协议。--bare（精简模式）：不连插件、不加载 skills 和 MCP，prompt 短而稳定。"""
     env = {
         "ANTHROPIC_BASE_URL": SHIM,
@@ -49,15 +49,22 @@ def claude_code(sid: str, home: str, instruction: str):
         "claude", "-p", "--output-format", "stream-json", "--verbose", "--bare",
         "--dangerously-skip-permissions", instruction,
     ]
-    return env, {}, command
+    files = {}
+    if mcp:
+        path = f"{home}/claude/mcp.json"
+        files[path] = json.dumps({"mcpServers": {
+            name: {"type": "http", "url": server["url"], "headers": server.get("headers", {})}
+            for name, server in mcp.items()
+        }})
+        command[-1:-1] = ["--mcp-config", path, "--strict-mcp-config"]
+    return env, files, command
 
 
-def codex(sid: str, home: str, instruction: str):
+def codex(sid: str, home: str, instruction: str, mcp=None):
     """Codex 使用 OpenAI Responses 协议。自定义一个 provider 把地址指到 shim，key 从环境变量 RONDO_API_KEY 读。
     不用自带的 openai provider：它会先用 WebSocket 连 /responses，连不上才退回 HTTP，每个 session 白等十几秒。"""
     env = {"CODEX_HOME": f"{home}/codex", "RONDO_API_KEY": sid}
-    files = {
-        f"{home}/codex/config.toml": f"""model_provider = "rondo"
+    config = f"""model_provider = "rondo"
 check_for_update_on_startup = false
 analytics.enabled = false
 web_search = "disabled"
@@ -71,8 +78,13 @@ wire_api = "responses"
 [features]
 multi_agent = false
 apps = false
-""",
-    }
+"""
+    for name, server in (mcp or {}).items():
+        config += f'\n[mcp_servers.{name}]\nurl = {json.dumps(server["url"])}\n'
+        if headers := server.get("headers"):
+            config += f"[mcp_servers.{name}.http_headers]\n"
+            config += "".join(f"{json.dumps(key)} = {json.dumps(value)}\n" for key, value in headers.items())
+    files = {f"{home}/codex/config.toml": config}
     command = [
         "codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check",
         "--dangerously-bypass-approvals-and-sandbox", "--model", MODEL, "--", instruction,
@@ -80,7 +92,7 @@ apps = false
     return env, files, command
 
 
-def kimi_code(sid: str, home: str, instruction: str):
+def kimi_code(sid: str, home: str, instruction: str, mcp=None):
     """Kimi Code 使用 OpenAI Chat Completions。-p 非交互运行，自动审批常规工具；子 agent、联网和 skills 关闭。"""
     env = {
         "KIMI_CODE_HOME": f"{home}/kimi-code",
@@ -104,15 +116,20 @@ api_key_env = "RONDO_API_KEY"
 provider = "rondo"
 model = "{MODEL}"
 max_context_size = 262144
-capabilities = ["thinking", "tool_use"]
+capabilities = ["thinking", "tool_use", "image_in"]
 
 [tools]
-disabled = ["Agent", "AgentSwarm", "WebSearch", "FetchURL", "Skill", "ReadMediaFile"]
+disabled = ["Agent", "AgentSwarm", "WebSearch", "FetchURL", "Skill"]
 
 [watch]
 enabled = false
 """,
     }
+    if mcp:
+        files[f"{home}/kimi-code/mcp.json"] = json.dumps({"mcpServers": {
+            name: {"url": server["url"], "headers": server.get("headers", {})}
+            for name, server in mcp.items()
+        }})
     command = [
         "kimi", "--output-format", "stream-json", "--skills-dir", f"{home}/kimi-code",
         "--prompt", instruction,
@@ -120,8 +137,9 @@ enabled = false
     return env, files, command
 
 
-def pi(sid: str, home: str, instruction: str):
+def pi(sid: str, home: str, instruction: str, mcp=None):
     """pi 使用 OpenAI Chat Completions 协议。它的配置都在 $HOME/.pi 下，把 HOME 指到 session 私有目录即可。"""
+    assert not mcp, "pi 0.73.1 has no built-in MCP support"
     env = {"HOME": home, "PI_OFFLINE": "1"}
     files = {
         f"{home}/.pi/agent/models.json": json.dumps(
@@ -142,6 +160,7 @@ def pi(sid: str, home: str, instruction: str):
                                 "contextWindow": 262144,
                                 "maxTokens": 8192,  # pi 对单次回复上限的预期；真正的上限是 config.yaml 的 max_tokens
                                 "reasoning": True,
+                                "input": ["text", "image"],
                             }
                         ],
                     }
@@ -158,7 +177,7 @@ def pi(sid: str, home: str, instruction: str):
     return env, files, command
 
 
-def opencode(sid: str, home: str, instruction: str):
+def opencode(sid: str, home: str, instruction: str, mcp=None):
     """OpenCode 使用 OpenAI Chat Completions 协议。配置在 $HOME/.config/opencode 下，把 HOME 指到 session 私有目录。
     npm 上的 latest（1.19.6）是 V1：官网文档写的是 V2 的配置格式，V1 的文档看 GitHub 上 v1.19.6 这个 tag。"""
     env = {"HOME": home, "RONDO_API_KEY": sid, "OPENCODE_DISABLE_MODELS_FETCH": "true"}  # 启动时不去 models.dev 拉模型目录
@@ -166,6 +185,10 @@ def opencode(sid: str, home: str, instruction: str):
         f"{home}/.config/opencode/opencode.json": json.dumps(
             {
                 "model": f"rondo/{MODEL}",
+                "mcp": {
+                    name: {"type": "remote", "url": server["url"], "headers": server.get("headers", {})}
+                    for name, server in (mcp or {}).items()
+                },
                 "provider": {
                     "rondo": {
                         "name": "rondo",
@@ -174,6 +197,8 @@ def opencode(sid: str, home: str, instruction: str):
                         "models": {
                             MODEL: {
                                 "name": MODEL,
+                                "attachment": True,
+                                "modalities": {"input": ["text", "image"], "output": ["text"]},
                                 "limit": {"context": 262144, "output": 8192},  # 同 pi：真正的上限是 config.yaml 的 max_tokens
                             }
                         },
@@ -215,7 +240,7 @@ def opencode(sid: str, home: str, instruction: str):
     return env, files, command
 
 
-def dsh(sid: str, home: str, instruction: str):
+def dsh(sid: str, home: str, instruction: str, mcp=None):
     """DeepSeek Harness（dsh）使用 OpenAI Chat Completions 协议：它的模型适配器 llm-pi-ai 就是 pi 用的那个库，兼容开关同 pi。
     配置是 Cordis 的 patch 列表：组合包（base + headless）之上再叠 $DSH_HOME/cordis.patch.yml 这一层，这里只写这一层。
     patch 换掉目标行的整个 config，不是逐键合并。headless profile 第一次用时自动在 $DSH_HOME/profiles/headless 下初始化，
@@ -225,6 +250,19 @@ def dsh(sid: str, home: str, instruction: str):
         # 内容是 JSON：JSON 也是合法的 YAML
         f"{home}/dsh/cordis.patch.yml": json.dumps(
             [
+                *[
+                    {"insert": [{
+                        "id": f"rondo-mcp-{name}",
+                        "name": "@deepseek-ai/dsh-mcp-client",
+                        "config": {
+                            "serverName": name,
+                            "transport": "streamable-http",
+                            "url": server["url"],
+                            "headers": server.get("headers", {}),
+                        },
+                    }]}
+                    for name, server in (mcp or {}).items()
+                ],
                 {
                     "id": "llm-pi-ai",
                     "config": {
@@ -243,6 +281,7 @@ def dsh(sid: str, home: str, instruction: str):
                                         "id": MODEL,
                                         "contextWindow": 262144,
                                         "maxTokens": 8192,  # 同 pi：真正的上限是 config.yaml 的 max_tokens
+                                        "input": ["text", "image"],
                                     }
                                 ],
                             }
@@ -264,8 +303,8 @@ def dsh(sid: str, home: str, instruction: str):
                         "tool-skill",
                     )
                 ],
-                # applyPatch: false 是组合包里原有的值；read_image 的结果是图片，shim 只收文字
-                {"id": "tool-fs", "config": {"applyPatch": False, "readImage": False}},
+                # applyPatch: false 是组合包里原有的值；图片由支持视觉输入的 shim 接收
+                {"id": "tool-fs", "config": {"applyPatch": False, "readImage": True}},
                 # 自动压缩会改写历史；压缩时才跑的工具输出裁剪也一并不跑了
                 {"id": "compaction-basic", "config": {"auto": False}},
             ],
@@ -287,9 +326,10 @@ def dsh(sid: str, home: str, instruction: str):
 RECIPES = {"claude_code": claude_code, "codex": codex, "kimi_code": kimi_code, "pi": pi, "opencode": opencode, "dsh": dsh}
 
 
-def script(name: str, sid: str, task: dict) -> str:
+def script(name: str, sid: str, task: dict, mcp=None) -> str:
     """一个 session 在容器里执行的整段 bash：设环境变量、写配置文件、任务的 setup、进工作目录、启动 harness。"""
-    env, files, command = RECIPES[name](sid, f"/home/rondo/{sid}", task["instruction"])
+    mcp = task.get("mcp", mcp)
+    env, files, command = RECIPES[name](sid, f"/home/rondo/{sid}", task["instruction"], mcp)
     lines = [f"export PATH={MOUNT}/node/bin:{MOUNT}/node_modules/.bin:$PATH"]
     lines += [f"export {key}={shlex.quote(value)}" for key, value in env.items()]
     for path, content in files.items():

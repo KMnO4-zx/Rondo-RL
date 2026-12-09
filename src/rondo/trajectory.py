@@ -2,15 +2,34 @@
 
 一条训练序列 = 第 1 轮 prompt + Σ（采样得到的 response token + 模板渲染出的间隔）。
 response 的位置有 logprobs 和 advantage；间隔（工具结果、下一轮的生成提示）只做上下文。
+图片按 expected_tokens 展开，强制补入的思考闭合符与图片、工具结果一样不携带训练信号。
 """
 
 import pytrio as trio
 
+from pytrio_shim import multimodal
+
+
+def prompt_layout(request: dict) -> list:
+    return request.get("prompt_layout", [None] * len(request["prompt_tokens"]))
+
+
+def layout_key(layout: list) -> list:
+    return [
+        (image.digest, image.expected_tokens) if image is not None else None
+        for image in layout
+    ]
+
 
 def linked(prev: dict, cur: dict) -> bool:
-    """上一轮的 prompt + response 是这一轮 prompt 的严格前缀。"""
+    """上一轮的 prompt + response 是这一轮 prompt 的严格前缀，历史图片也完全一致。"""
     joined = prev["prompt_tokens"] + prev["response_tokens"]
-    return cur["prompt_tokens"][: len(joined)] == joined
+    if cur["prompt_tokens"][: len(joined)] != joined:
+        return False
+    if "prompt_layout" not in prev and "prompt_layout" not in cur:
+        return True
+    previous_layout = prompt_layout(prev) + [None] * len(prev["response_tokens"])
+    return layout_key(previous_layout) == layout_key(prompt_layout(cur)[: len(joined)])
 
 
 def chains(requests: list[dict]) -> list[list[dict]]:
@@ -23,21 +42,51 @@ def chains(requests: list[dict]) -> list[list[dict]]:
     return groups
 
 
+def expand_images(tokens, layout, logprobs, advantages):
+    if not any(image is not None for image in layout):
+        return tokens[1:], logprobs, advantages
+    targets, expanded_logprobs, expanded_advantages = [], [], []
+    for index in range(len(tokens) - 1):
+        image = layout[index]
+        target = tokens[index + 1] if layout[index + 1] is None else 0
+        trainable = bool(logprobs[index] or advantages[index])
+        if image is None:
+            targets.append(target)
+            expanded_logprobs.append(logprobs[index])
+            expanded_advantages.append(advantages[index])
+            continue
+        targets += [0] * (image.expected_tokens - 1)
+        targets.append(target if trainable else 0)
+        expanded_logprobs += [0.0] * (image.expected_tokens - 1)
+        expanded_logprobs.append(logprobs[index])
+        expanded_advantages += [0.0] * (image.expected_tokens - 1)
+        expanded_advantages.append(advantages[index])
+    return targets, expanded_logprobs, expanded_advantages
+
+
 def sequence(chain: list[dict], advantage: float) -> trio.Datum:
     """一条链 → 一个训练样本。序列右移一格做 target，所以 response 的 logprobs / advantage 也右移一格。"""
     tokens = list(chain[0]["prompt_tokens"])
-    logprobs, advantages = [], []  # 和 target_tokens（= tokens[1:]）逐位对齐
+    layout = list(prompt_layout(chain[0]))
+    logprobs, advantages = [], []  # 图片展开前，和 target_tokens（= tokens[1:]）逐位对齐
     for r in chain:
-        tokens += r["prompt_tokens"][len(tokens):]  # 间隔
+        gap = len(tokens)
+        tokens += r["prompt_tokens"][gap:]  # 间隔
+        layout += prompt_layout(r)[gap:]
         logprobs += [0.0] * (len(tokens) - 1 - len(logprobs))
         advantages += [0.0] * (len(tokens) - 1 - len(advantages))
-        logprobs += r["logprobs"]
-        advantages += [advantage] * len(r["logprobs"])
+        mask = r.get("response_train_mask", [True] * len(r["response_tokens"]))
+        logprobs += [lp if train else 0.0 for lp, train in zip(r["logprobs"], mask, strict=True)]
+        advantages += [advantage if train else 0.0 for train in mask]
         tokens += r["response_tokens"]
-    return trio.Datum(
-        model_input=trio.ModelInput.from_ints(tokens[:-1]),
-        loss_fn_inputs={"target_tokens": tokens[1:], "logprobs": logprobs, "advantages": advantages},
+        layout += [None] * len(r["response_tokens"])
+    targets, logprobs, advantages = expand_images(tokens, layout, logprobs, advantages)
+    datum = trio.Datum(
+        model_input=multimodal.model_input(tokens[:-1], layout[:-1]),
+        loss_fn_inputs={"target_tokens": targets, "logprobs": logprobs, "advantages": advantages},
     )
+    assert len(datum.model_input) == len(targets) == len(logprobs) == len(advantages)
+    return datum
 
 
 def build(sessions: list[dict], vocab: int) -> tuple[list[trio.Datum], dict]:
@@ -63,7 +112,11 @@ def build(sessions: list[dict], vocab: int) -> tuple[list[trio.Datum], dict]:
             kept = [chain for chain in split if all(t < vocab for r in chain for t in r["response_tokens"])]
             metrics["trajectory/outside_vocab"] += len(split) - len(kept)
             data += [sequence(chain, advantage) for chain in kept]
-            metrics["trajectory/trainable_tokens"] += sum(len(r["response_tokens"]) for chain in kept for r in chain)
+            metrics["trajectory/trainable_tokens"] += sum(
+                sum(r.get("response_train_mask", [True] * len(r["response_tokens"])))
+                for chain in kept
+                for r in chain
+            )
     turns = [len(s["requests"]) for s in sessions]
     links = sum(turns) - sum(t > 0 for t in turns)  # 相邻两次请求之间的衔接处
     return data, metrics | {

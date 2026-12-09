@@ -15,7 +15,7 @@
   <a href="https://www.kimi.com/code"><img src="assets/harnesses/kimi-code.png" alt="Kimi Code" title="Kimi Code" width="48" height="48"></a>
 </p>
 
-看了 NVIDIA 的 [Polar](https://github.com/NVIDIA-NeMo/ProRL-Agent-Server) 之后，我用 [PyTRIO](https://docs.pytrio.com) 写了这个 harness RL 训练框架。它把 Codex、Claude Code、pi、OpenCode、DeepSeek Harness、Kimi Code 接进同一个训练循环。[核心实现](src/) 共 **1,577 行 Python**，含注释和空行。
+看了 NVIDIA 的 [Polar](https://github.com/NVIDIA-NeMo/ProRL-Agent-Server) 之后，我用 [PyTRIO](https://docs.pytrio.com) 写了这个 harness RL 训练框架。它把 Codex、Claude Code、pi、OpenCode、DeepSeek Harness、Kimi Code 接进同一个训练循环。[核心实现](src/) 共 **2,090 行 Python**，含注释和空行。
 
 Rondo 是回旋曲，主旋律会一次次回来。我希望模型也能这样训练，它通过 harness 在环境里做一轮轮 rollout，从获得的 reward 中学习，再带着更新后的策略回到环境里，争取下一次做得更好一点。
 
@@ -29,13 +29,47 @@ Rondo 是回旋曲，主旋律会一次次回来。我希望模型也能这样�
   <img src="assets/architecture.svg" width="90%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="Rondo-RL 的 harness 训练循环。Codex 在 Docker 中修改代码，Rondo 记录模型请求并测试补丁，PyTRIO 用训练样本更新 LoRA 权重，供下一轮 rollout 采样。图下方比较 Rondo-RL、verl 和 AReaL 核心包的 Python 行数。">
 </p>
 
-Rondo-RL 的核心代码只有 **1,577 行**，约为 verl 核心包（114,951 行）的 **1.37%**、AReaL 核心包（165,262 行）的 **0.95%**。行数包含注释和空行，外部 harness 的实现另计。接入新 harness 可以参考 `harness.py` 里已有的六个启动函数，修改补丁的评分规则可以从 `eval.py` 入手，两者都能沿用现有的训练循环。
+Rondo-RL 的核心代码只有 **2,090 行**，约为 verl 核心包（114,951 行）的 **1.82%**、AReaL 核心包（165,262 行）的 **1.26%**。行数包含注释和空行，外部 harness 的实现另计。接入新 harness 可以参考 `harness.py` 里已有的六个启动函数，修改补丁的评分规则可以从 `eval.py` 入手，两者都能沿用现有的训练循环。
 
 <p align="center">
   <img src="assets/policy-update.svg" width="90%" style="display: block; width: 80%; height: auto; margin: 0 auto;" alt="Rondo-RL 用 PyTRIO 采样时返回的逐 token 对数概率更新策略。verl 和 AReaL 可按配置复用采样值，或在训练端对同一批 token 重算近端策略的对数概率。">
 </p>
 
-harness 每次请求模型回复时，PyTRIO **一次采样**就返回生成的 token 和各自的对数概率（logprob）。Rondo-RL 直接把这些值写进 GRPO 训练样本。verl 的 Bypass 模式和 AReaL 的同步 PPO 也可以复用采样值。在解耦模式下重算近端策略的 logprob 时，训练端会对**同一批 token** 额外做一次无梯度前向，harness 无需重跑。[verl 模式说明](https://verl.readthedocs.io/en/latest/algo/rollout_corr.html#operating-mode-details) · [AReaL 的 PPO 实现](https://github.com/areal-project/AReaL/blob/f2cdd71b1f6ad7c37f453f3970622b4e368b0b60/areal/trainer/ppo/actor.py#L189-L212)
+harness 每次请求模型回复时，默认通过 PyTRIO **一次采样**返回生成的 token 和各自的对数概率（logprob）；启用思考预算时，shim 内部可能分两次采样，对 harness 仍是一次回复。Rondo-RL 直接把这些值写进 GRPO 训练样本。verl 的 Bypass 模式和 AReaL 的同步 PPO 也可以复用采样值。在解耦模式下重算近端策略的 logprob 时，训练端会对**同一批 token** 额外做一次无梯度前向，harness 无需重跑。[verl 模式说明](https://verl.readthedocs.io/en/latest/algo/rollout_corr.html#operating-mode-details) · [AReaL 的 PPO 实现](https://github.com/areal-project/AReaL/blob/f2cdd71b1f6ad7c37f453f3970622b4e368b0b60/areal/trainer/ppo/actor.py#L189-L212)
+
+## 思考预算与图文轨迹
+
+配置里的 `reasoning_budget` 默认是 `null`，保持单次采样。设为小于 `max_tokens` 的正整数后，shim 会先采样思考内容；自然生成的 `</think>` 保留原 logprob，达到预算才补入闭合符，再从原始 token 前缀继续生成正文和工具调用。补入的闭合符不参与训练。比如 Neso 风格的预算是：
+
+```yaml
+max_tokens: 16384
+thinking: true
+reasoning_budget: 8192
+```
+
+单独启动网关也能使用这个预算：
+
+```bash
+PYTHONPATH=src uv run python -m pytrio_shim --max-tokens 16384 --reasoning-budget 8192
+```
+
+六个 harness 都启用了原生图片读取：Codex `view_image`、Claude Code `Read`、Kimi Code `ReadMediaFile`、pi/OpenCode `read`、dsh `read_image`。Responses、Chat Completions 和 Anthropic Messages 的内联 Base64 PNG/JPEG/GIF/WebP 会按原顺序处理，GIF/WebP 先转成 PNG，再组成 PyTRIO 的 `ImageChunk`。pi/dsh 紧跟工具结果的图片附件会归并到该工具结果，避免被模板当成新 user 回合而丢掉历史思考。
+
+训练轨迹保留每张图片及其视觉 token 数，图片、工具结果和强制闭合符都没有 advantage；本地与远端 prompt 长度不一致时立即停止。历史图片被改写时会断链，不会拼进同一条训练轨迹。远程图片 URL 目前不抓取，请使用内联图片。
+
+## 可选远程 MCP
+
+`mcp` 默认是 `null`。需要机器人控制等远程工具时，在配置中声明 URL 和可选 headers：
+
+```yaml
+mcp:
+  robot:
+    url: http://host.docker.internal:18002/mcp
+    headers:
+      Authorization: Bearer REPLACE_WITH_SESSION_TOKEN
+```
+
+Codex、Claude Code、Kimi Code、OpenCode 和 dsh 使用各自原生配置接入。`task["mcp"]` 可以覆盖全局值，Neso 等环境可借此给每个 session 写入独立 endpoint/token；真实 token 不应提交到仓库。当前只生成远程 MCP 配置。pi 0.73.1 没有内置 MCP，需要另写扩展，给它配置 `mcp` 会直接断言失败。
 
 ## 目录结构
 
@@ -49,6 +83,7 @@ Rondo-RL/
 │   │   ├── responses.py       OpenAI Responses，供 Codex 使用
 │   │   ├── chat.py            Chat Completions，供 Kimi Code、pi、OpenCode 和 dsh 使用
 │   │   ├── template.py        渲染 prompt，解析模型的工具调用
+│   │   ├── multimodal.py      校验图片，构造图文 ModelInput 并计算视觉 token
 │   │   ├── shim.py            路由请求，采样并记录每个 session 的轨迹
 │   │   └── __main__.py        单独启动网关的入口
 │   └── rondo/                 Agent RL 训练循环

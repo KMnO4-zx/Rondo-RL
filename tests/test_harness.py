@@ -94,9 +94,9 @@ def test_recipes_pin_the_harness_down():
         "provider": "rondo",
         "model": harness.MODEL,
         "max_context_size": 262144,
-        "capabilities": ["thinking", "tool_use"],
+        "capabilities": ["thinking", "tool_use", "image_in"],
     }
-    assert kimi["tools"]["disabled"] == ["Agent", "AgentSwarm", "WebSearch", "FetchURL", "Skill", "ReadMediaFile"]
+    assert kimi["tools"]["disabled"] == ["Agent", "AgentSwarm", "WebSearch", "FetchURL", "Skill"]
     assert (kimi["merge_all_available_skills"], kimi["builtin_product_skills"], kimi["telemetry"]) == (False, False, False)
     assert command == [
         "kimi", "--output-format", "stream-json", "--skills-dir", f"{home}/kimi-code", "--prompt", "t",
@@ -107,6 +107,7 @@ def test_recipes_pin_the_harness_down():
     assert (env["HOME"], env["PI_OFFLINE"]) == (home, "1")
     assert (provider["baseUrl"], provider["apiKey"], provider["api"]) == (f"{harness.SHIM}/v1", SID, "openai-completions")
     assert provider["models"][0]["reasoning"] is True and "--thinking" not in command
+    assert provider["models"][0]["input"] == ["text", "image"]
     assert command[-3:] == ["--model", harness.MODEL, "t"]
 
     env, files, command = harness.opencode(SID, home, "t")
@@ -115,6 +116,9 @@ def test_recipes_pin_the_harness_down():
     assert (env["HOME"], env["RONDO_API_KEY"], env["OPENCODE_DISABLE_MODELS_FETCH"]) == (home, SID, "true")
     assert (opencode["model"], provider["npm"]) == (f"rondo/{harness.MODEL}", "@ai-sdk/openai-compatible")
     assert (provider["options"]["baseURL"], provider["options"]["apiKey"]) == (f"{harness.SHIM}/v1", "{env:RONDO_API_KEY}")
+    model = provider["models"][harness.MODEL]
+    assert model["attachment"] is True
+    assert model["modalities"] == {"input": ["text", "image"], "output": ["text"]}
     assert opencode["permission"]["task"] == "deny" and opencode["compaction"] == {"auto": False, "prune": False}
     assert opencode["agent"]["title"] == {"disable": True}
     # 让 OpenCode 以为插件包已经装好、不用再联网 npm install 的两个占位文件；写的版本就是 pin 的那个
@@ -141,8 +145,9 @@ def test_recipes_pin_the_harness_down():
         "supportsReasoningEffort": False,
         "maxTokensField": "max_tokens",
     }
-    assert provider["models"] == [{"id": harness.MODEL, "contextWindow": 262144, "maxTokens": 8192}]
+    assert provider["models"] == [{"id": harness.MODEL, "contextWindow": 262144, "maxTokens": 8192, "input": ["text", "image"]}]
     assert patch["agent-default-model"]["config"] == {"provider": "rondo", "model": harness.MODEL}
+    assert patch["tool-fs"]["config"] == {"applyPatch": False, "readImage": True}
     # 精简模式：起标题的那次额外请求、子 agent、联网、skills 都关掉；自动压缩也关掉
     assert patch["session-title-llm"] == {"id": "session-title-llm", "disabled": True}
     assert patch["compaction-basic"] == {"id": "compaction-basic", "config": {"auto": False}}
@@ -152,6 +157,51 @@ def test_recipes_pin_the_harness_down():
         f"export PATH={harness.MOUNT}/node24/bin:$PATH\n"
         'printf %s "$1" | exec dsh headless --json --permission-mode danger-full-access --approval-policy never -'
     )
+
+
+def test_optional_remote_mcp_recipes():
+    home = HOME
+    mcp = {"robot": {
+        "url": "http://127.0.0.1:18002/mcp",
+        "headers": {"Authorization": "Bearer test-token"},
+    }}
+    expected = {"url": mcp["robot"]["url"], "headers": mcp["robot"]["headers"]}
+
+    _, files, command = harness.claude_code(SID, home, "t", mcp)
+    path = f"{home}/claude/mcp.json"
+    assert json.loads(files[path]) == {"mcpServers": {"robot": {"type": "http", **expected}}}
+    assert command[-4:-1] == ["--mcp-config", path, "--strict-mcp-config"]
+    assert "--bare" in command
+
+    _, files, _ = harness.codex(SID, home, "t", mcp)
+    codex = tomllib.loads(files[f"{home}/codex/config.toml"])
+    assert codex["mcp_servers"]["robot"] == {
+        "url": mcp["robot"]["url"], "http_headers": mcp["robot"]["headers"],
+    }
+
+    _, files, _ = harness.kimi_code(SID, home, "t", mcp)
+    kimi = json.loads(files[f"{home}/kimi-code/mcp.json"])
+    assert kimi == {"mcpServers": {"robot": expected}}
+
+    _, files, _ = harness.opencode(SID, home, "t", mcp)
+    opencode = json.loads(files[f"{home}/.config/opencode/opencode.json"])
+    assert opencode["mcp"] == {"robot": {"type": "remote", **expected}}
+
+    _, files, _ = harness.dsh(SID, home, "t", mcp)
+    rows = json.loads(files[f"{home}/dsh/cordis.patch.yml"])
+    inserted = next(row["insert"][0] for row in rows if "insert" in row)
+    assert inserted["name"] == "@deepseek-ai/dsh-mcp-client"
+    assert inserted["config"] == {
+        "serverName": "robot", "transport": "streamable-http", **expected,
+    }
+
+    with pytest.raises(AssertionError, match="no built-in MCP"):
+        harness.pi(SID, home, "t", mcp)
+
+    script = harness.script("codex", SID, TASK, mcp)
+    assert mcp["robot"]["url"] in script and "test-token" in script
+    overridden = TASK | {"mcp": {"robot": {"url": "http://session/mcp"}}}
+    assert "http://session/mcp" in harness.script("codex", SID, overridden, mcp)
 
 
 def test_config_loads_the_tasks_from_the_example():

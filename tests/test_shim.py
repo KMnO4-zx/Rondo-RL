@@ -5,6 +5,7 @@ import json
 
 import httpx
 import pytest
+from pytrio.types import SampleResponse, SampleSequence
 
 import pytrio_shim.shim as shim_module
 from pytrio_shim import anthropic, chat, responses, template
@@ -257,6 +258,77 @@ async def test_truncated_thinking_keeps_raw_tokens_without_emitting_an_action(ap
     assert record["text"] == tokenizer.decode(record["response_tokens"]) == fake.script[0]
     assert record["tool_calls"] == [] and record["stop_reason"] == "length"
     assert step["reply"] == {"text": "", "calls": []}
+
+
+class BudgetSampler:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    async def sample_async(self, prompt, sampling_params):
+        tokens, stop_reason = self.responses[len(self.calls)]
+        self.calls.append({"prompt": prompt.to_ints(), "params": sampling_params})
+        return SampleResponse(
+            sequences=[SampleSequence(
+                tokens=tokens,
+                logprobs=[-0.1] * len(tokens),
+                stop_reason=stop_reason,
+            )],
+            input_tokens=prompt.length,
+            output_tokens=len(tokens),
+        )
+
+
+async def test_reasoning_budget_closes_thinking_and_continues_with_the_remaining_budget(tokenizer):
+    prompt = [1, 2, 3]
+    reasoning = tokenizer.encode("one two three four", add_special_tokens=False)[:4]
+    closing = tokenizer.encode("</think>", add_special_tokens=False)
+    answer = tokenizer.encode("\n\nDone.", add_special_tokens=False) + [template.IM_END]
+    sampler = BudgetSampler([(reasoning, "length"), (answer, "stop")])
+    shim = Shim(sampler, tokenizer, model=MODEL, max_tokens=40, reasoning_budget=4)
+    session = shim.open(SID)
+
+    reply = await shim.sample(session, prompt, chat, None)
+    [record] = shim.close(SID)
+
+    assert reply["text"] == "Done."
+    assert record["reasoning_tokens"] == 4 and record["forced_close"] is True
+    assert record["response_tokens"] == reasoning + closing + answer
+    assert record["response_train_mask"] == [True] * 4 + [False] + [True] * len(answer)
+    assert sampler.calls[0]["params"].max_tokens == 4
+    assert sampler.calls[0]["params"].stop == closing + [template.IM_END]
+    assert sampler.calls[1]["prompt"] == prompt + reasoning + closing
+    assert sampler.calls[1]["params"].max_tokens == 40 - len(reasoning + closing)
+
+    datum = trajectory.sequence([record], 0.5)
+    forced_target = len(prompt + reasoning) - 1
+    assert datum.loss_fn_inputs["logprobs"].data[forced_target] == 0.0
+    assert datum.loss_fn_inputs["advantages"].data[forced_target] == 0.0
+    assert datum.loss_fn_inputs["advantages"].data[forced_target + 1] == 0.5
+
+
+async def test_reasoning_budget_preserves_a_naturally_sampled_close(tokenizer):
+    reasoning = tokenizer.encode("A short plan.</think>", add_special_tokens=False)
+    answer = tokenizer.encode("\n\nDone.", add_special_tokens=False) + [template.IM_END]
+    sampler = BudgetSampler([(reasoning, "stop"), (answer, "stop")])
+    shim = Shim(sampler, tokenizer, model=MODEL, max_tokens=40, reasoning_budget=20)
+    session = shim.open(SID)
+
+    await shim.sample(session, [1, 2, 3], chat, None)
+    [record] = shim.close(SID)
+
+    assert record["response_tokens"] == reasoning + answer
+    assert record["response_tokens"].count(tokenizer.encode("</think>", add_special_tokens=False)[0]) == 1
+    assert record["response_train_mask"] == [True] * len(reasoning + answer)
+    assert record["reasoning_tokens"] == len(reasoning) - 1
+    assert record["forced_close"] is False
+
+
+def test_reasoning_budget_requires_room_for_the_answer(tokenizer):
+    with pytest.raises(AssertionError):
+        Shim(None, tokenizer, model=MODEL, max_tokens=8192, reasoning_budget=8192)
+    with pytest.raises(AssertionError):
+        Shim(None, tokenizer, model=MODEL, max_tokens=8192, reasoning_budget=4096, thinking=False)
 
 
 async def test_turn_limit(tokenizer):

@@ -2,6 +2,7 @@
 把"开容器 → harness 和 shim 对话 → 评分 → 关容器 → 写轨迹"整条走一遍，六个 harness 各一次。"""
 
 import asyncio
+import io
 import json
 import re
 import subprocess
@@ -9,7 +10,9 @@ import time
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
+from pytrio_shim import multimodal
 from pytrio_shim.shim import Shim, serve
 from rondo import config, harness, rollout, trajectory
 from samples import MODEL, THINKING, FakeSampler
@@ -105,6 +108,41 @@ async def test_rollout_takes_each_session_from_container_to_reward(name, tokeniz
     commands = [c[0] for c in docker_calls(tmp_path)]
     assert commands.count("run") == commands.count("rm") // 2 == 4  # 每个 session 关两次：自己的容器，和评分容器
     assert shim.sessions == {} and not any(fake_docker.iterdir())  # 一个容器都没留下
+
+
+@pytest.mark.parametrize("name", list(harness.RECIPES))
+async def test_each_harness_replays_tool_images_into_training(name, tokenizer, tmp_path, monkeypatch, fake_docker):
+    class ImageProcessor:
+        merge_size = 2
+
+        def get_number_of_image_patches(self, height, width, images_kwargs):
+            return 16
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(buffer, format="PNG")
+    uri = multimodal.data_uri(buffer.getvalue(), "image/png")
+    monkeypatch.setenv("FAKE_AGENT_IMAGE", uri)
+    shim = Shim(
+        sampler(tokenizer), tokenizer, model=MODEL,
+        image_processor=ImageProcessor(), keep_requests=True,
+    )
+    server = serve(shim, 0)
+    monkeypatch.setattr(harness, "SHIM", f"http://127.0.0.1:{port(server)}")
+    cfg = smoke_config(name)
+    cfg.sessions_per_task = 1
+    try:
+        [session] = await rollout.run(cfg, shim, 0, tmp_path / "out")
+    finally:
+        server.should_exit = True
+
+    assert session["reward"] == 1.0 and len(session["requests"]) == 2
+    first, second = session["requests"]
+    assert uri.split(",", 1)[1] in json.dumps(second["body"])
+    assert trajectory.linked(first, second)
+    assert sum(image is not None for image in second["prompt_layout"]) == 1
+    datum = trajectory.sequence(session["requests"], 0.5)
+    assert sum(isinstance(chunk, multimodal.trio.ImageChunk) for chunk in datum.model_input.chunks) == 1
+    assert len(datum.model_input) == len(datum.loss_fn_inputs["advantages"])
 
 
 async def test_a_session_cut_by_the_turn_limit_is_still_scored(tokenizer, tmp_path, monkeypatch, fake_docker):
