@@ -5,13 +5,15 @@ import subprocess
 from rondo.harness import HARNESSES, MOUNT
 
 
-def start(sid: str, image: str) -> None:
+def start(sid: str, image: str, mounts=()) -> None:
     """起一个常驻容器。harnesses/ 只读挂在 /opt/rondo，host.docker.internal 指向宿主机上的 shim。"""
+    extra = [item for source, target in mounts for item in ("-v", f"{source}:{target}:ro")]
     subprocess.run(
         [
             "docker", "run", "-d", "--name", sid,
             "--add-host=host.docker.internal:host-gateway",
             "-v", f"{HARNESSES}:{MOUNT}:ro",
+            *extra,
             image, "sleep", "infinity",
         ],
         check=True,

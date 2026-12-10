@@ -163,8 +163,11 @@ class ImageEncoder:
         return RenderedPrompt(tokens, layout)
 
 
-def render_input(tokenizer, encoder: ImageEncoder, messages, tools=(), memo=None, last=None, thinking=True) -> RenderedPrompt:
+def render_input(
+    tokenizer, encoder: ImageEncoder, messages, tools=(), memo=None, last=None,
+    thinking=True, reasoning_effort=None,
+) -> RenderedPrompt:
     tokens = template.render_prompt(
-        tokenizer, messages, tools, memo, last, thinking=thinking
+        tokenizer, messages, tools, memo, last, thinking=thinking, reasoning_effort=reasoning_effort
     )
     return encoder.prompt(tokens, messages)

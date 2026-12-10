@@ -151,6 +151,99 @@ def test_thinking_is_loaded_from_config(tmp_path):
     assert config.load(path).thinking is False
 
 
+async def test_multiple_optimization_batches_and_stage_step_offset(tokenizer, tmp_path, monkeypatch):
+    cfg = offline(smoke_config("pi"), 1)
+    cfg.optimization_batch_size = 2
+    cfg.adam_beta2 = 0.98
+    cfg.step_offset = 30
+    cfg.save_every = 0
+
+    async def four_sessions(cfg, shim, step, out_dir, position=0, picked=None):
+        out_dir.mkdir(parents=True)
+        rows = []
+        for group in range(2):
+            for index, reward in enumerate((1.0, 0.0)):
+                row = session(reward, [4 + group, 5 + index])
+                row["sid"] = f"s{group}-{index}"
+                rows.append(row)
+        return rows
+
+    monkeypatch.setattr(rollout, "run", four_sessions)
+    trainer = FakeTrainer(tokenizer, [script])
+    shim = Shim(None, tokenizer, model=MODEL)
+    _, logged = record_swanlab(monkeypatch)
+    await train.loop(cfg, trainer, shim, swanlab.init(config=cfg.path, **cfg.swanlab), tmp_path / "run", 0)
+    swanlab.finish()
+
+    assert [len(call[1]) for call in trainer.calls if call[0] == "forward_backward"] == [2, 2]
+    params = [call[2] for call in trainer.calls if call[0] == "optim_step"]
+    assert [param.beta2 for param in params] == [0.98, 0.98]
+    assert logged[0][1] == 30 and logged[0][0]["train/optimizer_steps"] == 2
+    metrics = logged[0][0]
+    assert metrics["train/trajectories"] == 4 and metrics["train/segments"] == 4
+    assert metrics["train_total/token_count"] == 24
+    assert metrics["session/s0-0/success"] == 1.0 and metrics["session/s0-1/success"] == 0.0
+
+    ledger = json.loads((tmp_path / "run" / "step-0000" / "update.json").read_text())
+    assert ledger["loss_fn"] == "importance_sampling" and len(ledger["batches"]) == 2
+    assert [row["local"]["trajectories"] for row in ledger["batches"]] == [2, 2]
+    assert all(row["local"]["model_input_tokens"] > 0 and row["local"]["advantage_tokens"] > 0 for row in ledger["batches"])
+    assert all(row["forward_backward_metrics"]["token_count"] == 12 for row in ledger["batches"])
+    assert all(row["seconds"]["forward_backward"] >= 0 and row["seconds"]["optim_step"] >= 0 for row in ledger["batches"])
+
+
+async def test_curriculum_is_saved_per_step_inherited_and_restored_for_resume(tokenizer, tmp_path, monkeypatch):
+    rows = [
+        *[{"id": f"pick-{index}", "curriculum_node": "pick"} for index in range(5)],
+        {"id": "full-0", "curriculum_node": "full", "curriculum_children": ["pick"]},
+    ]
+
+    def configured(steps):
+        cfg = offline(smoke_config("pi"), steps)
+        cfg.tasks = rows
+        cfg.tasks_per_step = 1
+        cfg.sessions_per_task = 8
+        cfg.curriculum = {"unlock_count": 1, "retire_count": 2, "seed": 3}
+        cfg.save_every = 1
+        return cfg
+
+    async def qualify(cfg, shim, step, out_dir, position=0, picked=None):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        result = []
+        for index in range(8):
+            row = session(float(index < 3), [4, 5])
+            row["sid"] = f"step-{step}-{index}"
+            row["task"] = picked[0]["id"]
+            row["task_success"] = index < 3
+            result.append(row)
+        return result
+
+    monkeypatch.setattr(rollout, "run", qualify)
+    run_dir = tmp_path / "run"
+    cfg = configured(1)
+    await train.loop(cfg, FakeTrainer(tokenizer, [script]), Shim(None, tokenizer, model=MODEL),
+                     swanlab.init(config=cfg.path, **cfg.swanlab), run_dir, 0)
+    swanlab.finish()
+    initial = json.loads((run_dir / "step-0000" / "curriculum.json").read_text())
+    assert len(initial["qualified_tasks"]) == 1
+    assert (run_dir / "curriculum.json").exists()
+
+    resumed = configured(2)
+    await train.loop(resumed, FakeTrainer(tokenizer, [script, script]), Shim(None, tokenizer, model=MODEL),
+                     swanlab.init(config=cfg.path, **cfg.swanlab), run_dir, 1)
+    swanlab.finish()
+    assert (run_dir / "step-0001" / "curriculum.json").exists()
+
+    inherited = configured(1)
+    inherited.curriculum_from = str(run_dir)
+    new_dir = tmp_path / "next-stage"
+    await train.loop(inherited, FakeTrainer(tokenizer, [script]), Shim(None, tokenizer, model=MODEL),
+                     swanlab.init(config=cfg.path, **cfg.swanlab), new_dir, 0)
+    swanlab.finish()
+    transferred = json.loads((new_dir / "curriculum.json").read_text())
+    assert set(initial["qualified_tasks"]) <= set(transferred["qualified_tasks"])
+
+
 def test_lora_and_loss_options_are_loaded_from_config(tmp_path):
     source = smoke_config("pi").path.read_text()
     source = source.replace("lora_rank: 32", "lora_rank: 64", 1)
@@ -168,6 +261,17 @@ def test_lora_and_loss_options_are_loaded_from_config(tmp_path):
     assert cfg.lora_rank == 64
     assert cfg.loss_fn == "ppo"
     assert cfg.loss_fn_config == {"clip_low_threshold": 0.8, "clip_high_threshold": 1.28}
+
+
+def test_training_task_metadata_is_loaded_from_config(tmp_path):
+    source = smoke_config("pi").path.read_text()
+    source += '\ndisplay_name: neso-stage-1\ndescription: "Neso Stage 1 metadata"\n'
+    (tmp_path / "tasks.py").write_text("tasks = []\n")
+    path = tmp_path / "config.yaml"
+    path.write_text(source)
+    cfg = config.load(path)
+    assert cfg.display_name == "neso-stage-1"
+    assert cfg.description == "Neso Stage 1 metadata"
 
 
 def test_init_from_is_loaded_and_cannot_be_combined_with_resume(tmp_path):
@@ -191,6 +295,8 @@ async def test_a_new_run_creates_a_lora_trainer_a_run_dir_and_a_new_experiment(t
     cfg.lora_rank = 64
     cfg.loss_fn = "ppo"
     cfg.loss_fn_config = {"clip_low_threshold": 0.8, "clip_high_threshold": 1.28}
+    cfg.display_name = "neso-stage-1"
+    cfg.description = "Neso Stage 1 smoke"
     cfg.save_every = 0  # 不按步存档：只有最后一步存一次
     trainer = FakeTrainer(tokenizer, [script, script], model_id=cfg.model)
     service = FakeService(trainer)
@@ -202,6 +308,7 @@ async def test_a_new_run_creates_a_lora_trainer_a_run_dir_and_a_new_experiment(t
     await train.main(cfg)
 
     assert service.created == [("lora", "Qwen/Qwen3.8-27B", 64)]
+    assert service.created_metadata == [("neso-stage-1", "Neso Stage 1 smoke")]
     updates = [c[1:] for c in trainer.calls if c[0] == "forward_backward"]
     assert [loss_fn for _, loss_fn, _ in updates] == ["ppo"] * 2
     assert [loss_fn_config for _, _, loss_fn_config in updates] == [cfg.loss_fn_config] * 2
@@ -217,6 +324,8 @@ async def test_a_new_run_loads_checkpoint_weights_without_resuming(tokenizer, tm
     monkeypatch.setattr(rollout, "ROOT", tmp_path)
     cfg = offline(smoke_config("pi"), 1)
     cfg.init_from = "trio://run_jzqf7lk4ay5f/weights/rondo-step-000059-state"
+    cfg.display_name = "neso-stage-2"
+    cfg.description = "Initialize from Stage 1"
     trainer = FakeTrainer(tokenizer, [script])
     service = FakeService(trainer)
     monkeypatch.setattr(trio, "ServiceClient", lambda: service)
@@ -226,6 +335,7 @@ async def test_a_new_run_loads_checkpoint_weights_without_resuming(tokenizer, tm
     await train.main(cfg)
 
     assert service.created == [("init", cfg.init_from)]
+    assert service.created_metadata == [("neso-stage-2", "Initialize from Stage 1")]
     assert steps == [0]
     [run_dir] = (tmp_path / "runs").iterdir()
     assert (run_dir / "step-0000").is_dir()
@@ -259,6 +369,8 @@ async def test_resuming_restores_the_last_checkpoint_and_continues_the_same_expe
     (old / "checkpoints.jsonl").write_text("".join(json.dumps(line) + "\n" for line in saved))
     cfg = offline(smoke_config("pi"), 4)
     cfg.resume = str(old)
+    cfg.display_name = "neso-stage-1-resume"
+    cfg.description = "Resume Stage 1"
     service = FakeService(FakeTrainer(tokenizer, [script, script]))
     monkeypatch.setattr(trio, "ServiceClient", lambda: service)
     steps = stub_rollout(monkeypatch, [1.0, 0.0])
@@ -266,6 +378,7 @@ async def test_resuming_restores_the_last_checkpoint_and_continues_the_same_expe
     await train.main(cfg)
 
     assert service.created == [("resume", "trio://checkpoint/rondo-step-000001-state")]
+    assert service.created_metadata == [("neso-stage-1-resume", "Resume Stage 1")]
     assert steps == [2, 3]  # 从断点的下一步接着跑
     assert sorted(p.name for p in old.iterdir()) == ["checkpoints.jsonl", "step-0002", "step-0003"]  # 产物继续写进上次的目录
     assert [json.loads(line)["step"] for line in (old / "checkpoints.jsonl").read_text().splitlines()] == [0, 1, 2, 3]

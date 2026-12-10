@@ -60,7 +60,10 @@ def claude_code(sid: str, home: str, instruction: str, mcp=None):
     return env, files, command
 
 
-def codex(sid: str, home: str, instruction: str, mcp=None, context_window=None, compact_token_limit=None):
+def codex(
+    sid: str, home: str, instruction: str, mcp=None, context_window=None, compact_token_limit=None,
+    reasoning_effort=None, robot=False,
+):
     """Codex 使用 OpenAI Responses 协议。自定义一个 provider 把地址指到 shim，key 从环境变量 RONDO_API_KEY 读。
     不用自带的 openai provider：它会先用 WebSocket 连 /responses，连不上才退回 HTTP，每个 session 白等十几秒。"""
     env = {"CODEX_HOME": f"{home}/codex", "RONDO_API_KEY": sid}
@@ -73,6 +76,10 @@ web_search = "disabled"
         config += f"model_context_window = {context_window}\n"
     if compact_token_limit is not None:
         config += f"model_auto_compact_token_limit = {compact_token_limit}\n"
+    if reasoning_effort is not None:
+        config += f"model_reasoning_effort = {json.dumps(reasoning_effort)}\n"
+    if robot:
+        config += 'approval_policy = "never"\nsandbox_mode = "read-only"\n'
     config += f"""
 [model_providers.rondo]
 name = "rondo"
@@ -86,14 +93,19 @@ apps = false
 """
     for name, server in (mcp or {}).items():
         config += f'\n[mcp_servers.{name}]\nurl = {json.dumps(server["url"])}\n'
+        for key in ("required", "startup_timeout_sec", "tool_timeout_sec", "default_tools_approval_mode"):
+            if key in server:
+                config += f"{key} = {json.dumps(server[key])}\n"
         if headers := server.get("headers"):
             config += f"[mcp_servers.{name}.http_headers]\n"
             config += "".join(f"{json.dumps(key)} = {json.dumps(value)}\n" for key, value in headers.items())
     files = {f"{home}/codex/config.toml": config}
-    command = [
-        "codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check",
-        "--dangerously-bypass-approvals-and-sandbox", "--model", MODEL, "--", instruction,
-    ]
+    command = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check"]
+    command += (
+        ["--sandbox", "read-only", "--disable", "shell_tool"]
+        if robot else ["--dangerously-bypass-approvals-and-sandbox"]
+    )
+    command += ["--model", MODEL, "--", instruction]
     return env, files, command
 
 
@@ -331,12 +343,18 @@ def dsh(sid: str, home: str, instruction: str, mcp=None):
 RECIPES = {"claude_code": claude_code, "codex": codex, "kimi_code": kimi_code, "pi": pi, "opencode": opencode, "dsh": dsh}
 
 
-def script(name: str, sid: str, task: dict, mcp=None, context_window=None, compact_token_limit=None) -> str:
+def script(
+    name: str, sid: str, task: dict, mcp=None, context_window=None, compact_token_limit=None,
+    reasoning_effort=None,
+) -> str:
     """一个 session 在容器里执行的整段 bash：设环境变量、写配置文件、任务的 setup、进工作目录、启动 harness。"""
     mcp = task.get("mcp", mcp)
     env, files, command = RECIPES[name](
         sid, f"/home/rondo/{sid}", task["instruction"], mcp,
-        **({"context_window": context_window, "compact_token_limit": compact_token_limit} if name == "codex" else {}),
+        **({
+            "context_window": context_window, "compact_token_limit": compact_token_limit,
+            "reasoning_effort": reasoning_effort, "robot": "robot" in task,
+        } if name == "codex" else {}),
     )
     lines = [f"export PATH={MOUNT}/node/bin:{MOUNT}/node_modules/.bin:$PATH"]
     lines += [f"export {key}={shlex.quote(value)}" for key, value in env.items()]

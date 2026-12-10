@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import pytrio as trio
 
 from pytrio_shim import multimodal
+from rondo import neso
 
 
 @dataclass(frozen=True)
@@ -87,8 +88,8 @@ def expand_images(tokens, layout, logprobs, advantages):
     return targets, expanded_logprobs, expanded_advantages
 
 
-def sequence(chain: list[dict], advantage: float) -> trio.Datum:
-    """一条链 → 一个训练样本。序列右移一格做 target，所以 response 的 logprobs / advantage 也右移一格。"""
+def sequence(chain: list[dict], advantage: float | dict[int, float]) -> trio.Datum:
+    """一条链 → 一个训练样本；Neso 可用 decision_turn_id → advantage 的映射。"""
     tokens = list(chain[0]["prompt_tokens"])
     layout = list(prompt_layout(chain[0]))
     logprobs, advantages = [], []  # 图片展开前，和 target_tokens（= tokens[1:]）逐位对齐
@@ -99,8 +100,13 @@ def sequence(chain: list[dict], advantage: float) -> trio.Datum:
         logprobs += [0.0] * (len(tokens) - 1 - len(logprobs))
         advantages += [0.0] * (len(tokens) - 1 - len(advantages))
         mask = train_mask(r)
+        if isinstance(advantage, dict) and not r.get("is_compaction", False):
+            assert r["decision_turn_id"] in advantage
+        turn_advantage = (
+            0.0 if r.get("is_compaction", False) else advantage[r["decision_turn_id"]]
+        ) if isinstance(advantage, dict) else advantage
         logprobs += [lp if train else 0.0 for lp, train in zip(r["logprobs"], mask, strict=True)]
-        advantages += [advantage if train else 0.0 for train in mask]
+        advantages += [turn_advantage if train else 0.0 for train in mask]
         tokens += r["response_tokens"]
         layout += [None] * len(r["response_tokens"])
     targets, logprobs, advantages = expand_images(tokens, layout, logprobs, advantages)
@@ -112,31 +118,43 @@ def sequence(chain: list[dict], advantage: float) -> trio.Datum:
     return datum
 
 
-def build_segments(sessions: list[dict], vocab: int) -> tuple[list[TrajectorySegment], dict]:
-    """一步的所有 session → (带原轨迹归属的训练链, 指标)。advantage = reward − 同组 reward 的均值；整组 reward 相同的没有梯度，跳过。
-
-    vocab 是 len(tokenizer)。采样器偶尔会采到词表以外的 token id（模型的输出层比 tokenizer 的词表长，多出来的位置从没用过；
-    73 步训练里遇到过一次）。这种 id 没有文字，harness 看不到它，可 render_prompt 回放采样时的 token，它就留在这个
-    session 之后每一轮的 prompt 里。PyTRIO 的客户端见到词表以外的 id 会拒收整个 batch：带着它的链不训练。
-    """
-    groups: dict[str, list[float]] = {}
-    for s in sessions:
-        groups.setdefault(s["task"], []).append(s["reward"])
-    mean_reward = {task: sum(rewards) / len(rewards) for task, rewards in groups.items()}
+def build_segments(
+    sessions: list[dict], vocab: int, *, turn_advantage_weight: float = 0.0,
+    advantage_std_floor: float = 0.01, progress_weight: float = 0.5,
+) -> tuple[list[TrajectorySegment], dict]:
+    """一步的所有 session → 带原轨迹归属的训练链；Neso 额外使用 pooled turn advantage。"""
+    groups: dict[str, list[dict]] = {}
+    for session in sessions:
+        groups.setdefault(session["task"], []).append(session)
+    robot_mode = "progress_history" in sessions[0]
+    assert all(("progress_history" in session) == robot_mode for session in sessions)
+    advantages: dict[int, float | dict[int, float]] = {}
+    for group in groups.values():
+        if robot_mode:
+            calculated = neso.group_advantages(
+                group, turn_advantage_weight, advantage_std_floor, progress_weight
+            )
+            for session, values in zip(group, calculated, strict=True):
+                assert len(values) == session["decision_turns"]
+                advantages[id(session)] = dict(enumerate(values, 1))
+        else:
+            center = sum(session["reward"] for session in group) / len(group)
+            for session in group:
+                advantages[id(session)] = session["reward"] - center
 
     data, metrics = [], {"trajectory/chains": 0, "trajectory/breaks": 0, "trajectory/outside_vocab": 0, "trajectory/trainable_tokens": 0}
-    for session_index, s in enumerate(sessions):
-        split = chains(s["requests"])
+    for session_index, session in enumerate(sessions):
+        split = chains(session["requests"])
         metrics["trajectory/chains"] += len(split)
         metrics["trajectory/breaks"] += max(len(split) - 1, 0)
-        advantage = s["reward"] - mean_reward[s["task"]]
-        if advantage:
-            # 只查 response 就够：链里的 prompt 要么是 tokenizer 编出来的，要么是前面的 prompt + response 原样回放
+        advantage = advantages[id(session)]
+        has_signal = any(advantage.values()) if isinstance(advantage, dict) else bool(advantage)
+        if has_signal:
             kept = [chain for chain in split if all(t < vocab for r in chain for t in r["response_tokens"])]
             metrics["trajectory/outside_vocab"] += len(split) - len(kept)
             data += [
                 TrajectorySegment(
-                    trajectory_id=s.get("sid", f"session-{session_index}"),
+                    trajectory_id=session.get("sid", f"session-{session_index}"),
                     context_segment_id=segment_id(chain[0]),
                     chain_index=chain_index,
                     datum=sequence(chain, advantage),
@@ -146,16 +164,43 @@ def build_segments(sessions: list[dict], vocab: int) -> tuple[list[TrajectorySeg
             metrics["trajectory/trainable_tokens"] += sum(
                 sum(train_mask(r)) for chain in kept for r in chain
             )
-    turns = [len(s["requests"]) for s in sessions]
-    links = sum(turns) - sum(t > 0 for t in turns)  # 相邻两次请求之间的衔接处
+    turns = [len(session["requests"]) for session in sessions]
+    links = sum(turns) - sum(t > 0 for t in turns)
     return data, metrics | {
         "trajectory/requests_per_session": sum(turns) / len(turns),
-        # 接续率：上一轮的 prompt + response 原样留在下一轮 prompt 里的比例（harness 改写历史、压缩上下文会断链）
         "trajectory/continuation_rate": 1 - metrics["trajectory/breaks"] / max(1, links),
     }
 
 
-def build(sessions: list[dict], vocab: int) -> tuple[list[trio.Datum], dict]:
+def build(
+    sessions: list[dict], vocab: int, *, turn_advantage_weight: float = 0.0,
+    advantage_std_floor: float = 0.01, progress_weight: float = 0.5,
+) -> tuple[list[trio.Datum], dict]:
     """保留原有 Datum 列表接口；需要跨 compact 聚合时使用 build_segments。"""
-    segments, metrics = build_segments(sessions, vocab)
+    segments, metrics = build_segments(
+        sessions, vocab, turn_advantage_weight=turn_advantage_weight,
+        advantage_std_floor=advantage_std_floor, progress_weight=progress_weight,
+    )
     return [segment.datum for segment in segments], metrics
+
+
+def optimization_segment_batches(segments: list[TrajectorySegment], size: int | None) -> list[list[TrajectorySegment]]:
+    """按原轨迹切优化 batch；同一轨迹的 compact 片段永不拆到两次更新。"""
+    if size is None:
+        return [segments] if segments else []
+    grouped: dict[str, list[TrajectorySegment]] = {}
+    for segment in segments:
+        grouped.setdefault(segment.trajectory_id, []).append(segment)
+    trajectories = list(grouped.values())
+    return [
+        [segment for group in trajectories[start:start + size] for segment in group]
+        for start in range(0, len(trajectories), size)
+    ]
+
+
+def optimization_batches(segments: list[TrajectorySegment], size: int | None) -> list[list[trio.Datum]]:
+    """保留原有 Datum batch 接口。"""
+    return [
+        [segment.datum for segment in batch]
+        for batch in optimization_segment_batches(segments, size)
+    ]

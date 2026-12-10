@@ -24,6 +24,14 @@ def is_compaction_request(body: dict, headers) -> bool:
     return False
 
 
+def tool_namespaces(body: dict) -> dict[str, str]:
+    return {
+        f"{tool['name']}.{nested['name']}": tool["name"]
+        for tool in body.get("tools", []) if tool["type"] == "namespace"
+        for nested in tool["tools"]
+    }
+
+
 def parse_request(body):
     """请求 → (messages, tools)。input 里的 message / function_call / function_call_output 各归各位；
     reasoning 项丢弃。"""
@@ -42,6 +50,9 @@ def parse_request(body):
             if text or role != "assistant":
                 messages.append({"role": role, "content": text})
         elif kind == "function_call":
+            name = item["name"]
+            if namespace := item.get("namespace"):
+                name = f"{namespace}.{name}"
             messages.append(
                 {
                     "role": "assistant",
@@ -49,7 +60,7 @@ def parse_request(body):
                     "tool_calls": [
                         {
                             "id": item["call_id"],
-                            "name": item["name"],
+                            "name": name,
                             "arguments": item["arguments"],
                         }
                     ],
@@ -57,18 +68,23 @@ def parse_request(body):
             )
         elif kind == "function_call_output":
             messages.append({"role": "tool", "content": content_of(item["output"])})
-    tools = [
-        {
-            "type": "function",
-            "function": {
-                "name": t["name"],
-                "description": t.get("description", ""),
-                "parameters": t.get("parameters"),
-            },
-        }
-        for t in body.get("tools", [])
-        if t["type"] == "function"
-    ]
+    tools = []
+    for tool in body.get("tools", []):
+        if tool["type"] == "function":
+            functions = [(tool["name"], tool)]
+        elif tool["type"] == "namespace":
+            functions = [(f"{tool['name']}.{nested['name']}", nested) for nested in tool["tools"]]
+        else:
+            continue
+        for name, function in functions:
+            tools.append({
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": function.get("description", ""),
+                    "parameters": function.get("parameters"),
+                },
+            })
     return merge_turns(messages), tools
 
 
@@ -124,7 +140,11 @@ def format_response(reply, model) -> list[dict]:
     for call in reply["calls"]:
         i = len(output)
         arguments = json.dumps(call["arguments"], ensure_ascii=False)
-        item = {"type": "function_call", "id": f"fc_{call['id']}", "call_id": call["id"], "name": call["name"], "arguments": "", "status": "in_progress"}
+        namespace = call.get("namespace")
+        name = call["name"].removeprefix(f"{namespace}.") if namespace else call["name"]
+        item = {"type": "function_call", "id": f"fc_{call['id']}", "call_id": call["id"], "name": name, "arguments": "", "status": "in_progress"}
+        if namespace:
+            item["namespace"] = namespace
         added(item)
         events += [
             {"type": "response.function_call_arguments.delta", "output_index": i, "item_id": item["id"], "delta": arguments},

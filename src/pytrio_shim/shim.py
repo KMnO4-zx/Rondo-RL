@@ -35,6 +35,8 @@ class Session:
     context_segment: int = 0
     blocked_compactions: int = 0
     compaction_limited: bool = False
+    stagnated: bool = False
+    before_request: object = None  # Neso：下一决策前登记 turn、封存上一轮 progress
 
 
 @dataclass
@@ -45,6 +47,7 @@ class Generation:
     train_mask: list[bool]
     reasoning_tokens: int | None = None
     forced_close: bool = False
+    samples: list[dict] = field(default_factory=list)  # 实际 PyTRIO 采样调用；思考预算可能产生两次
 
 
 @dataclass
@@ -55,6 +58,9 @@ class Shim:
     max_tokens: int = 8192
     temperature: float = 1.0
     top_p: float = 1.0
+    top_k: int = -1
+    stop_token_ids: list[int] | None = None
+    reasoning_effort: str | None = None
     max_turns: int = 50  # 每个 session 最多请求这么多次（含 compaction）
     max_compactions: int | None = None  # 允许的摘要生成次数；0 禁止，None 不限制
     thinking: bool = True  # Qwen chat template 是否开启思考
@@ -70,7 +76,8 @@ class Shim:
             max_tokens=self.max_tokens,
             temperature=self.temperature,
             top_p=self.top_p,
-            stop=[template.IM_END],
+            top_k=self.top_k,
+            stop=[template.IM_END, *(self.stop_token_ids or [])],
         )
         self.images = multimodal.ImageEncoder(self.tokenizer, self.image_processor)
         self.think_end = None
@@ -109,20 +116,31 @@ class Shim:
         )
         return response.sequences[0]
 
+    async def sample_call(self, prompt: multimodal.RenderedPrompt, params) -> tuple[object, dict]:
+        started = time.time()
+        sequence = await self.sample_once(prompt, params)
+        return sequence, {
+            "input_tokens": len(prompt),
+            "output_tokens": len(sequence.tokens),
+            "seconds": round(time.time() - started, 2),
+            "stop_reason": sequence.stop_reason,
+        }
+
     async def generate(self, prompt: multimodal.RenderedPrompt) -> Generation:
         if self.reasoning_budget is None:
-            seq = await self.sample_once(prompt, self.params)
+            seq, sample = await self.sample_call(prompt, self.params)
             return Generation(
-                list(seq.tokens), list(seq.logprobs), seq.stop_reason, [True] * len(seq.tokens)
+                list(seq.tokens), list(seq.logprobs), seq.stop_reason, [True] * len(seq.tokens), samples=[sample]
             )
-
+        samples = []
         first_params = self.params.model_copy(
             update={
                 "max_tokens": self.reasoning_budget,
                 "stop": [self.think_end, template.IM_END],
             }
         )
-        first = await self.sample_once(prompt, first_params)
+        first, sample = await self.sample_call(prompt, first_params)
+        samples.append(sample)
         tokens, logprobs = list(first.tokens), list(first.logprobs)
         close = tokens.index(self.think_end) if self.think_end in tokens else None
         reasoning_tokens = close if close is not None else len(tokens)
@@ -131,7 +149,7 @@ class Shim:
             logprobs = logprobs[: close + 1]
         elif first.stop_reason == "stop" and tokens and tokens[-1] == template.IM_END:
             return Generation(
-                tokens, logprobs, first.stop_reason, [True] * len(tokens), reasoning_tokens
+                tokens, logprobs, first.stop_reason, [True] * len(tokens), reasoning_tokens, samples=samples
             )
 
         train_mask = [True] * len(tokens)
@@ -144,7 +162,8 @@ class Shim:
 
         remaining = self.max_tokens - len(tokens)
         second_params = self.params.model_copy(update={"max_tokens": remaining})
-        second = await self.sample_once(prompt.extend(tokens), second_params)
+        second, sample = await self.sample_call(prompt.extend(tokens), second_params)
+        samples.append(sample)
         return Generation(
             tokens + list(second.tokens),
             logprobs + list(second.logprobs),
@@ -152,6 +171,7 @@ class Shim:
             train_mask + [True] * len(second.tokens),
             reasoning_tokens,
             forced_close,
+            samples,
         )
 
     async def sample(self, session: Session, prompt, api, body: dict, is_compaction: bool = False) -> dict:
@@ -170,7 +190,10 @@ class Shim:
         content, calls = template.parse_tool_calls(answer)
         if is_compaction:
             calls = []
+        namespaces = responses.tool_namespaces(body) if api is responses and body is not None else {}
         for call in calls:
+            if namespace := namespaces.get(call["name"]):
+                call["namespace"] = namespace
             call["id"] = f"call_{uuid4().hex[:24]}"
             session.memo[call["id"]] = (prefix, call["raw"])
         if not calls and body is not None:
@@ -190,6 +213,7 @@ class Shim:
                 "response_train_mask": [False] * len(generated.tokens) if is_compaction else generated.train_mask,
                 "logprobs": generated.logprobs,
                 "stop_reason": generated.stop_reason,
+                "sample_calls": generated.samples,
                 "reasoning_tokens": generated.reasoning_tokens,
                 "forced_close": generated.forced_close,
                 "text": text,
@@ -230,6 +254,10 @@ class Shim:
             raise HTTPException(
                 400, f"session {session.id} reached the compaction limit ({self.max_compactions})"
             )
+        if session.before_request is not None:
+            result = session.before_request(is_compaction)
+            if asyncio.iscoroutine(result):
+                await result
         # 上一轮采样出来的 token 原样留在这一轮 prompt 的开头（harness 没改写历史的话），见 render_prompt
         messages, tools = api.parse_request(body)
         prompt = multimodal.render_input(
@@ -240,6 +268,7 @@ class Shim:
             session.memo,
             session.requests[-1] if session.requests else None,
             thinking=self.thinking,
+            reasoning_effort=(body.get("reasoning") or {}).get("effort") or self.reasoning_effort,
         )
         reply = {
             "id": uuid4().hex[:24],
@@ -284,7 +313,8 @@ def create_app(shim: Shim) -> FastAPI:
     async def count_tokens(request: Request):
         # Claude Code 用它判断该不该压缩上下文。用的就是模型自己的 tokenizer，数出来是准的。
         session = shim.session(request)
-        messages, tools = anthropic.parse_request(await request.json())
+        body = await request.json()
+        messages, tools = anthropic.parse_request(body)
         prompt = multimodal.render_input(
             shim.tokenizer,
             shim.images,
@@ -292,6 +322,7 @@ def create_app(shim: Shim) -> FastAPI:
             tools,
             session.memo,
             thinking=shim.thinking,
+            reasoning_effort=(body.get("reasoning") or {}).get("effort") or shim.reasoning_effort,
         )  # 只数个数：整段按规范分词数，不走回放采样 token 的那条路
         return {"input_tokens": len(prompt)}
 

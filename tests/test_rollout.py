@@ -88,6 +88,15 @@ async def test_rollout_takes_each_session_from_container_to_reward(name, tokeniz
 
     summary = rollout.stats(sessions)
     eval_seconds = summary.pop("rollout/eval_seconds")
+    assert summary.pop("rollout/success_rate") == 0.5
+    assert summary.pop("rollout/sampling_calls") == 7
+    assert summary.pop("rollout/sampling_input_tokens") > 0
+    assert summary.pop("rollout/sampling_output_tokens") > 0
+    assert summary.pop("rollout/sampling_seconds") >= 0
+    per_session = rollout.session_metrics(sessions)
+    assert per_session[f"session/{solve['sid']}/success"] == 1.0
+    assert per_session[f"session/{idle['sid']}/success"] == 0.0
+    assert per_session[f"session/{crash['sid']}/failed"] == 1.0
     assert summary == {
         "rollout/sessions": 4,
         "rollout/failed": 2,

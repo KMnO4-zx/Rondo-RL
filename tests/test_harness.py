@@ -255,6 +255,22 @@ def test_codex_context_budget_is_written_from_yaml_values():
     assert "model_auto_compact_token_limit" not in legacy
 
 
+def test_robot_codex_is_read_only_and_disables_shell():
+    mcp = {"robot": {
+        "url": "http://127.0.0.1:1234/mcp", "required": True,
+        "startup_timeout_sec": 120, "tool_timeout_sec": 300,
+        "default_tools_approval_mode": "approve",
+    }}
+    _, files, command = harness.codex(SID, HOME, "t", mcp, reasoning_effort="medium", robot=True)
+    codex = tomllib.loads(files[f"{HOME}/codex/config.toml"])
+    assert codex["sandbox_mode"] == "read-only" and codex["model_reasoning_effort"] == "medium"
+    assert codex["mcp_servers"]["robot"]["required"] is True
+    assert codex["mcp_servers"]["robot"]["tool_timeout_sec"] == 300
+    assert command[command.index("--sandbox") + 1] == "read-only"
+    assert command[command.index("--disable") + 1] == "shell_tool"
+    assert "--dangerously-bypass-approvals-and-sandbox" not in command
+
+
 def test_context_and_compaction_options_are_loaded_from_config(tmp_path):
     source = (ROOT / "examples/smoke/config.yaml").read_text()
     source = source.replace("context_window: null", "context_window: 65536", 1)

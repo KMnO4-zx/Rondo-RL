@@ -96,7 +96,7 @@ def text_turn_key(history, tools, content):
     return sha256(data.encode()).hexdigest()
 
 
-def render_prompt(tokenizer, messages, tools=(), memo=None, last=None, thinking=True) -> list[int]:
+def render_prompt(tokenizer, messages, tools=(), memo=None, last=None, thinking=True, reasoning_effort=None) -> list[int]:
     """这一轮请求 → prompt 的 token ids；thinking 控制是否开启 Qwen 思考。
 
     开启时结尾是 <think>\\n，Qwen 从这里开始思考。
@@ -136,8 +136,9 @@ def render_prompt(tokenizer, messages, tools=(), memo=None, last=None, thinking=
                     for c in calls
                 ]
         rendered.append(message)
+    effort = {"reasoning_effort": reasoning_effort} if reasoning_effort is not None else {}
     text = tokenizer.apply_chat_template(
-        rendered, tools=list(tools), add_generation_prompt=True, enable_thinking=thinking, tokenize=False
+        rendered, tools=list(tools), add_generation_prompt=True, enable_thinking=thinking, tokenize=False, **effort
     )
     for marker, prefix in prefixes.items():
         text = text.replace(marker, prefix, 1)

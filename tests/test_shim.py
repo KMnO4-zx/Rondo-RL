@@ -299,6 +299,11 @@ async def test_reasoning_budget_closes_thinking_and_continues_with_the_remaining
     assert sampler.calls[0]["params"].stop == closing + [template.IM_END]
     assert sampler.calls[1]["prompt"] == prompt + reasoning + closing
     assert sampler.calls[1]["params"].max_tokens == 40 - len(reasoning + closing)
+    first_sample, second_sample = record["sample_calls"]
+    assert first_sample["input_tokens"] == len(prompt)
+    assert first_sample["output_tokens"] == len(reasoning)
+    assert second_sample["input_tokens"] == len(prompt + reasoning + closing)
+    assert second_sample["output_tokens"] == len(answer)
 
     datum = trajectory.sequence([record], 0.5)
     forced_target = len(prompt + reasoning) - 1
@@ -455,3 +460,13 @@ async def test_zero_compactions_rejects_the_first_summary_without_sampling(token
         response = await post(client, "responses", compact)
         assert response.status_code == 400
     assert fake.calls == [] and shim.close(SID) == []
+
+
+def test_neso_sampling_parameters(tokenizer):
+    shim = Shim(
+        None, tokenizer, model=MODEL, top_p=0.95, top_k=20,
+        stop_token_ids=[248044], reasoning_effort="medium",
+    )
+    assert shim.params.top_p == 0.95 and shim.params.top_k == 20
+    assert shim.params.stop == [248046, 248044]
+    assert shim.reasoning_effort == "medium"

@@ -1,0 +1,68 @@
+# Neso Stage 3：Outcome Refinement，82 步；开始前替换两个 Stage 2 路径。
+model: Qwen/Qwen3.8-27B
+display_name: neso-stage-3
+description: Neso-27B Stage 3 outcome refinement with peak trajectory progress.
+harness: codex
+tasks: ../tasks.py
+
+steps: 82
+step_offset: 50
+tasks_per_step: 64
+sessions_per_task: 8
+concurrency: 64
+
+max_turns: 200
+max_tokens: 16384
+context_window: 65536
+compact_token_limit: 57344
+max_compactions: 0
+thinking: true
+reasoning_budget: 8192
+reasoning_effort: medium
+temperature: 1.0
+top_p: 1.0
+top_k: -1
+stop_token_ids: [248044]
+timeout: 7200
+eval_timeout: 300
+mcp: null
+
+lora_rank: 128
+loss_fn: ppo
+loss_fn_config:
+  clip_low_threshold: 0.8
+  clip_high_threshold: 1.28
+lr: 1.0e-6
+adam_beta1: 0.9
+adam_beta2: 0.98
+adam_weight_decay: 0.0
+optimization_batch_size: 128
+save_every: 1
+init_from: trio://REPLACE_WITH_STAGE2_RUN/weights/rondo-step-000019-state
+resume: null
+
+turn_advantage_weight: 0.0
+trajectory_progress: peak
+progress_stagnation_limit: 20
+progress_weight: 0.5
+efficiency_weight: 0.05
+efficiency_turn_budget: 64
+advantage_std_floor: 0.01
+
+curriculum:
+  success_threshold: 0.25
+  unlock_count: 2
+  retire_count: 5
+  seed: 1234
+curriculum_from: runs/REPLACE_WITH_STAGE2_RUN
+neso:
+  source: /opt/neso
+  libero_source: /opt/LIBERO
+  simulator_python: /opt/neso/.venv/bin/python
+  startup_timeout: 300
+  tool_timeout: 300
+
+swanlab:
+  project: rondo-rl
+  name: neso-stage-3
+  mode: online

@@ -236,3 +236,6 @@ examples/*/tasks.jsonl
 examples/*/tasks.validation.jsonl
 
 datasets/
+tmp-iamges/
+examples/neso/tasks.manifest.json
+examples/neso/tasks.eval-hashes.json

@@ -18,7 +18,7 @@ import pytrio as trio
 from tqdm import tqdm
 
 from pytrio_shim.shim import Shim, serve
-from rondo import box, config, eval, harness, trajectory
+from rondo import box, config, eval, harness, neso, robot, trajectory
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -48,6 +48,7 @@ def turn(r: dict) -> dict:
         "response_tokens": len(r["response_tokens"]),
         "seconds": r["seconds"],
         "stop_reason": r["stop_reason"],
+        "sample_calls": r.get("sample_calls", []),
         "reasoning_tokens": r.get("reasoning_tokens"),
         "forced_close": r.get("forced_close", False),
         "text": r["text"],
@@ -56,18 +57,25 @@ def turn(r: dict) -> dict:
 
 
 async def session(item: dict, cfg, shim: Shim, out_dir: Path, semaphore) -> dict:
-    """一个 session：开容器 → 跑 harness → 评分 → 关容器。超时的 session 不评分，reward 记 0；其余的都按它留下的改动评分。"""
+    """一个 session：开容器 → 跑 harness → 评分 → 关容器；Neso 另取逐 turn privileged progress。"""
     sid, task = item["sid"], item["task"]
     async with semaphore:
-        shim.open(sid)
+        state = shim.open(sid)
+        robot_session = robot.RobotSession(sid, task, cfg, state) if "robot" in task else None
+        if robot_session:
+            state.before_request = robot_session.before_request
         start = time.time()
-        starting = asyncio.create_task(asyncio.to_thread(box.start, sid, task["image"]))
+        starting = asyncio.create_task(asyncio.to_thread(
+            box.start, sid, task["image"], robot.mounts() if robot_session else ()
+        ))
         try:
             await asyncio.shield(starting)
+            mcp = await robot_session.start() if robot_session else cfg.mcp
             code, out, err, timed_out = await asyncio.to_thread(
                 box.run, sid, harness.script(
-                    item["harness"], sid, task, cfg.mcp,
+                    item["harness"], sid, task, mcp,
                     context_window=cfg.context_window, compact_token_limit=cfg.compact_token_limit,
+                    reasoning_effort=cfg.reasoning_effort,
                 ), cfg.timeout
             )
             if out:
@@ -76,24 +84,31 @@ async def session(item: dict, cfg, shim: Shim, out_dir: Path, semaphore) -> dict
                 (out_dir / f"{sid}.harness.err").write_text(err)
             if timed_out:
                 failed = "timeout"
-            elif shim.sessions[sid].compaction_limited:
+            elif state.stagnated:
+                failed = "progress stagnation"
+            elif state.compaction_limited:
                 failed = "compaction limit"
-            elif shim.sessions[sid].limited:  # 被 max_turns 拦下的。Codex、Claude Code 以退出码 1 结束，pi 以 0 结束：按原因记，不看退出码
+            elif state.limited:
                 failed = "turn limit"
             elif code:
                 failed = f"harness exited with code {code}"
             else:
                 failed = None
             eval_start = time.time()
-            # 超时的不评：harness 还在容器里跑，文件还在变。
-            # 撞上请求数或 compaction 上限（shim 回 400，harness 退出）或者中途崩了的照常评：改动都还在容器里，
-            # 评的是改动对不对，不是 harness 有没有体面地收尾
-            reward = 0.0 if timed_out else await asyncio.to_thread(eval.score, sid, task, cfg.eval_timeout, out_dir)
+            robot_result = {}
+            if robot_session:
+                robot_result = await robot_session.finalize()
+                success = robot_result["task_success"] and not timed_out
+                progress = robot_result["peak_progress"] if cfg.trajectory_progress == "peak" else robot_result["progress_history"][-1]
+                reward = 0.0 if timed_out else neso.trajectory_reward(success, state.decision_turns, progress, cfg)
+                robot_result["task_success"] = success
+                (out_dir / f"{sid}.outcome.json").write_text(json.dumps(robot_result, ensure_ascii=False, indent=2))
+            else:
+                reward = 0.0 if timed_out else await asyncio.to_thread(eval.score, sid, task, cfg.eval_timeout, out_dir)
         finally:
-            await asyncio.gather(starting, return_exceptions=True)  # Ctrl+C 时 docker run 可能还没结束：等它结束再关容器
-            box.remove(sid)  # 同步调用：Ctrl+C 取消到这里时也一定把容器删掉
-            box.remove(f"{sid}-eval")  # 评分做到一半被打断时，评分容器也要关：不然要等它跑完，进程才退得出
-            state = shim.sessions[sid]
+            await asyncio.gather(starting, return_exceptions=True)
+            box.remove(sid)
+            box.remove(f"{sid}-eval")
             requests = shim.close(sid)
 
         result = {
@@ -109,6 +124,9 @@ async def session(item: dict, cfg, shim: Shim, out_dir: Path, semaphore) -> dict
             "context_segments": len({r.get("context_segment_id", 0) for r in requests}),
             "blocked_compactions": state.blocked_compactions,
             "requests": requests,
+        } | {
+            key: robot_result[key] for key in ("progress_history", "peak_progress", "task_success", "stagnated")
+            if robot_result
         }
         (out_dir / f"{sid}.trace.jsonl").write_text(
             "".join(json.dumps(turn(r), ensure_ascii=False) + "\n" for r in requests)
@@ -126,6 +144,10 @@ async def run(cfg, shim: Shim, step: int, out_dir: Path, position: int = 0, pick
     """一步的 rollout：tasks_per_step 道题，每道题 sessions_per_task 个 session。返回每个 session 一条的结果。
     picked 给定就用给定的题（训练按打乱顺序每步切一块）；不给就随机抽（standalone rollout / 评测）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
+    robot_tasks = ["robot" in task for task in cfg.tasks]
+    assert all(robot_tasks) == any(robot_tasks), "robot and filesystem tasks cannot share one rollout config"
+    if any(robot_tasks):
+        assert cfg.harness == "codex" and cfg.neso and cfg.neso.get("simulator_python")
     tag = uuid.uuid4().hex[:6]  # 容器名在全机器上不能重复：每次 rollout 一个标记
     if picked is None:
         picked = random.sample(cfg.tasks, cfg.tasks_per_step)
@@ -156,9 +178,54 @@ async def run(cfg, shim: Shim, step: int, out_dir: Path, position: int = 0, pick
     return results
 
 
+def sampling_usage(requests: list[dict]) -> dict:
+    """一次轨迹的真实采样调用量；旧轨迹没有 sample_calls 时按每次请求一次调用估算。"""
+    calls = [
+        call for request in requests
+        for call in request.get("sample_calls", [{
+            "input_tokens": request.get("prompt_length", len(request["prompt_tokens"])),
+            "output_tokens": len(request["response_tokens"]),
+            "seconds": request.get("seconds", 0.0),
+        }])
+    ]
+    return {
+        "sampling_calls": len(calls),
+        "sampling_input_tokens": sum(call["input_tokens"] for call in calls),
+        "sampling_output_tokens": sum(call["output_tokens"] for call in calls),
+        "sampling_seconds": sum(call.get("seconds", 0.0) for call in calls),
+    }
+
+
+def success(session: dict) -> float:
+    return float(session.get("task_success", session["reward"] == 1.0))
+
+
+def session_metrics(sessions: list[dict]) -> dict:
+    """逐 session 的 SwanLab 指标；sid 内含 step，跨 step 不覆盖。"""
+    metrics = {}
+    for session in sessions:
+        prefix = f"session/{session['sid']}"
+        usage = sampling_usage(session["requests"])
+        metrics |= {
+            f"{prefix}/reward": session["reward"],
+            f"{prefix}/success": success(session),
+            f"{prefix}/failed": float(session["failed"] is not None),
+            f"{prefix}/decision_turns": session.get("decision_turns", len(session["requests"])),
+            **{f"{prefix}/{key}": value for key, value in usage.items()},
+        }
+        if "progress_history" in session:
+            metrics |= {
+                f"{prefix}/final_progress": session["progress_history"][-1],
+                f"{prefix}/peak_progress": session["peak_progress"],
+                f"{prefix}/stagnated": float(session["stagnated"]),
+            }
+    return metrics
+
+
 def stats(sessions: list[dict]) -> dict:
     """一步 rollout 的统计：进度条、终端和 SwanLab 都用这一份。"""
     rewards = [s["reward"] for s in sessions]
+    usages = [sampling_usage(session["requests"]) for session in sessions]
     groups: dict[str, list[float]] = {}
     for s in sessions:
         groups.setdefault(s["task"], []).append(s["reward"])
@@ -167,13 +234,22 @@ def stats(sessions: list[dict]) -> dict:
         "rollout/failed": sum(s["failed"] is not None for s in sessions),
         "rollout/reward_mean": mean(rewards),
         "rollout/reward_std": pstdev(rewards),
+        "rollout/success_rate": mean(success(session) for session in sessions),
+        "rollout/sampling_calls": sum(usage["sampling_calls"] for usage in usages),
+        "rollout/sampling_input_tokens": sum(usage["sampling_input_tokens"] for usage in usages),
+        "rollout/sampling_output_tokens": sum(usage["sampling_output_tokens"] for usage in usages),
+        "rollout/sampling_seconds": sum(usage["sampling_seconds"] for usage in usages),
         "rollout/zero_variance_groups": mean(len(set(g)) == 1 for g in groups.values()),
         "rollout/decision_turns_mean": mean(s.get("decision_turns", len(s["requests"])) for s in sessions),
         "rollout/compactions": sum(s.get("compactions", 0) for s in sessions),
         "rollout/context_segments": sum(s.get("context_segments", len(trajectory.chains(s["requests"]))) for s in sessions),
         "rollout/blocked_compactions": sum(s.get("blocked_compactions", 0) for s in sessions),
         "rollout/eval_seconds": mean(s["eval_seconds"] for s in sessions),
-    }
+    } | ({
+        "rollout/final_progress": mean(s["progress_history"][-1] for s in sessions),
+        "rollout/peak_progress": mean(s["peak_progress"] for s in sessions),
+        "rollout/stagnated": sum(s["stagnated"] for s in sessions),
+    } if "progress_history" in sessions[0] else {})
 
 
 def main() -> None:
@@ -203,6 +279,9 @@ def main() -> None:
         max_tokens=cfg.max_tokens,
         temperature=cfg.temperature,
         top_p=cfg.top_p,
+        top_k=cfg.top_k,
+        stop_token_ids=cfg.stop_token_ids,
+        reasoning_effort=cfg.reasoning_effort,
         max_turns=cfg.max_turns,
         max_compactions=cfg.max_compactions,
         thinking=cfg.thinking,
@@ -212,7 +291,10 @@ def main() -> None:
     serve(shim, port=args.port)
     run_dir = new_run_dir()
     sessions = asyncio.run(run(cfg, shim, 0, run_dir / "step-0000"))
-    summary = stats(sessions) | trajectory.build(sessions, len(shim.tokenizer))[1]
+    summary = stats(sessions) | session_metrics(sessions) | trajectory.build(
+        sessions, len(shim.tokenizer), turn_advantage_weight=cfg.turn_advantage_weight,
+        advantage_std_floor=cfg.advantage_std_floor, progress_weight=cfg.progress_weight,
+    )[1]
     (run_dir / "stats.json").write_text(json.dumps(summary, indent=2))
     print(f"\n{run_dir}\n{json.dumps(summary, indent=2)}")
 

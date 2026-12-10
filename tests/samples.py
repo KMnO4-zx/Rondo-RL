@@ -299,7 +299,7 @@ class FakeTrainer:
         return done(SimpleNamespace(metrics={"loss_sum": 2.0, "loss_mean": 0.5, "token_count": 12}))
 
     async def optim_step_async(self, params):
-        self.calls.append(("optim_step", params.learning_rate))
+        self.calls.append(("optim_step", params.learning_rate, params))
         return done(SimpleNamespace(metrics={"grad_norm": 0.25}))
 
     async def save_weights_for_sampler_async(self, name):
@@ -316,17 +316,21 @@ class FakeService:
 
     def __init__(self, trainer):
         self.trainer, self.created = trainer, []
+        self.created_metadata = []
 
-    async def create_lora_training_client_async(self, base_model, rank=32):
+    async def create_lora_training_client_async(self, base_model, rank=32, *, display_name=None, description=None):
         self.created.append(("lora", base_model, rank))
+        self.created_metadata.append((display_name, description))
         return self.trainer
 
-    async def create_training_client_from_state_async(self, path):
+    async def create_training_client_from_state_async(self, path, *, display_name=None, description=None):
         self.created.append(("init", path))
+        self.created_metadata.append((display_name, description))
         return self.trainer
 
-    async def create_training_client_from_state_with_optimizer_async(self, path):
+    async def create_training_client_from_state_with_optimizer_async(self, path, *, display_name=None, description=None):
         self.created.append(("resume", path))
+        self.created_metadata.append((display_name, description))
         return self.trainer
 
 

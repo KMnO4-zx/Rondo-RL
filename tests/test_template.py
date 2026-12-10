@@ -150,3 +150,49 @@ def test_thinking_can_be_disabled(tokenizer):
 def test_no_tools_renders_without_the_tools_section(tokenizer):
     prompt = template.render_prompt(tokenizer, [{"role": "user", "content": "hi"}])
     assert tokenizer.decode(prompt) == "<|im_start|>user\nhi<|im_end|>\n" + GENERATION_HEADER
+
+
+def test_reasoning_effort_is_a_chat_template_option():
+    class Tokenizer:
+        kwargs = None
+
+        def apply_chat_template(self, messages, **kwargs):
+            self.kwargs = kwargs
+            return "prompt"
+
+        def encode(self, text, add_special_tokens=False):
+            assert text == "prompt" and not add_special_tokens
+            return [1, 2]
+
+    tokenizer = Tokenizer()
+    assert template.render_prompt(tokenizer, [{"role": "user", "content": "hi"}], reasoning_effort="medium") == [1, 2]
+    assert tokenizer.kwargs["reasoning_effort"] == "medium"
+
+
+def test_responses_namespace_tools_round_trip():
+    body = {
+        "input": [],
+        "tools": [{
+            "type": "namespace", "name": "mcp__robot", "description": "robot",
+            "tools": [{"type": "function", "name": "init", "description": "init", "parameters": {"type": "object"}}],
+        }],
+    }
+    _, tools = responses.parse_request(body)
+    assert tools == [{
+        "type": "function",
+        "function": {"name": "mcp__robot.init", "description": "init", "parameters": {"type": "object"}},
+    }]
+    assert responses.tool_namespaces(body) == {"mcp__robot.init": "mcp__robot"}
+
+    events = responses.format_response({
+        "id": "r", "created": 0, "input_tokens": 1, "output_tokens": 1, "finish": "stop", "text": "",
+        "calls": [{"id": "call_1", "name": "mcp__robot.init", "namespace": "mcp__robot", "arguments": {}}],
+    }, "model")
+    done = next(event for event in events if event["type"] == "response.output_item.done")
+    assert done["item"]["name"] == "init" and done["item"]["namespace"] == "mcp__robot"
+
+    body["input"] = [{
+        "type": "function_call", "call_id": "call_1", "namespace": "mcp__robot", "name": "init", "arguments": "{}",
+    }]
+    messages, _ = responses.parse_request(body)
+    assert messages[0]["tool_calls"][0]["name"] == "mcp__robot.init"
