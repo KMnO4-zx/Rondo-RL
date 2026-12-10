@@ -154,8 +154,9 @@ async def test_a_new_run_creates_a_lora_trainer_a_run_dir_and_a_new_experiment(t
     monkeypatch.setattr(rollout, "ROOT", tmp_path)
     cfg = offline(smoke_config("pi"), 2)
     cfg.thinking = False
+    cfg.model = "Qwen/Qwen3.8-27B"
     cfg.save_every = 0  # 不按步存档：只有最后一步存一次
-    service = FakeService(FakeTrainer(tokenizer, [script, script]))
+    service = FakeService(FakeTrainer(tokenizer, [script, script], model_id=cfg.model))
     monkeypatch.setattr(trio, "ServiceClient", lambda: service)
     steps = stub_rollout(monkeypatch, [1.0, 0.0])
     served = []
@@ -163,13 +164,28 @@ async def test_a_new_run_creates_a_lora_trainer_a_run_dir_and_a_new_experiment(t
     inits, _ = record_swanlab(monkeypatch)
     await train.main(cfg)
 
-    assert service.created == [("lora", config.MODEL)]
-    assert [shim.thinking for shim in served] == [False]
+    assert service.created == [("lora", "Qwen/Qwen3.8-27B")]
+    assert [(shim.model, shim.thinking) for shim in served] == [(cfg.model, False)]
     [run_dir] = (tmp_path / "runs").iterdir()
     assert steps == [0, 1] and all((run_dir / f"step-{step:04d}").is_dir() for step in steps)
     assert [json.loads(line)["step"] for line in (run_dir / "checkpoints.jsonl").read_text().splitlines()] == [1]
     assert inits == [{"config": cfg.path, "mode": "disabled", "project": "rondo-test"}]
     assert not swanlab.has_run()  # 训练结束，实验关掉了
+
+
+async def test_a_new_run_rejects_a_different_remote_base_before_rollout(tokenizer, tmp_path, monkeypatch):
+    monkeypatch.setattr(rollout, "ROOT", tmp_path)
+    cfg = offline(smoke_config("pi"), 1)
+    cfg.model = "Qwen/Qwen3.8-27B"
+    service = FakeService(FakeTrainer(tokenizer, [script]))  # 远端实际是 4B
+    monkeypatch.setattr(trio, "ServiceClient", lambda: service)
+    steps = stub_rollout(monkeypatch, [1.0])
+    try:
+        with pytest.raises(AssertionError, match="model mismatch: config=Qwen/Qwen3.8-27B"):
+            await train.main(cfg)
+    finally:
+        swanlab.finish()
+    assert steps == []
 
 
 async def test_resuming_restores_the_last_checkpoint_and_continues_the_same_experiment(tokenizer, tmp_path, monkeypatch):

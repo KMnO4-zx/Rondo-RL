@@ -81,8 +81,9 @@ class FakeSampler:
     真的模型就会这样采样（见 test_shim.py 里回放采样 token 的那个测试）。
     """
 
-    def __init__(self, tokenizer, script):
+    def __init__(self, tokenizer, script, model_id=MODEL):
         self.tokenizer, self.script, self.calls = tokenizer, script if callable(script) else list(script), []
+        self.model_id = model_id
         self.thinking = THINKING
         self.gate = None  # 设成 asyncio.Event：采样先等它，用来测"首事件比采样先到"
         self.truncated = False  # True：回复没有 <|im_end|>，stop_reason 是 length
@@ -281,15 +282,16 @@ async def done(value):
 class FakeTrainer:
     """假的 trio.TrainingClient：每次调用都记进 calls。每同步一次权重，就换一个新的 FakeSampler（剧本按步给）。"""
 
-    def __init__(self, tokenizer, scripts):
+    def __init__(self, tokenizer, scripts, model_id=MODEL):
         self.tokenizer, self.scripts, self.calls, self.samplers = tokenizer, list(scripts), [], []
+        self.model_id = model_id
 
     def get_tokenizer(self):
         return self.tokenizer
 
     async def save_weights_and_get_sampling_client_async(self):
         self.calls.append(("sync",))
-        self.samplers.append(FakeSampler(self.tokenizer, self.scripts[len(self.samplers)]))
+        self.samplers.append(FakeSampler(self.tokenizer, self.scripts[len(self.samplers)], self.model_id))
         return self.samplers[-1]
 
     async def forward_backward_async(self, data, loss_fn):

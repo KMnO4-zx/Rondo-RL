@@ -207,6 +207,7 @@ def test_optional_remote_mcp_recipes():
 def test_config_loads_the_tasks_from_the_example():
     cfg = config.load(ROOT / "examples/smoke/config.yaml")
     assert cfg.path == ROOT / "examples/smoke/config.yaml"
+    assert cfg.model == "Qwen/Qwen3.5-4B:peft:256k"
     assert [task["id"] for task in cfg.tasks] == ["hello"]
     assert (cfg.harness, cfg.tasks_per_step, cfg.sessions_per_task, cfg.swanlab["mode"]) == ("claude_code", 1, 4, "online")
 
