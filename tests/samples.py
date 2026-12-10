@@ -294,8 +294,8 @@ class FakeTrainer:
         self.samplers.append(FakeSampler(self.tokenizer, self.scripts[len(self.samplers)], self.model_id))
         return self.samplers[-1]
 
-    async def forward_backward_async(self, data, loss_fn):
-        self.calls.append(("forward_backward", data, loss_fn))
+    async def forward_backward_async(self, data, loss_fn, loss_fn_config=None):
+        self.calls.append(("forward_backward", data, loss_fn, loss_fn_config))
         return done(SimpleNamespace(metrics={"loss_sum": 2.0, "loss_mean": 0.5, "token_count": 12}))
 
     async def optim_step_async(self, params):
@@ -317,8 +317,12 @@ class FakeService:
     def __init__(self, trainer):
         self.trainer, self.created = trainer, []
 
-    async def create_lora_training_client_async(self, base_model):
-        self.created.append(("lora", base_model))
+    async def create_lora_training_client_async(self, base_model, rank=32):
+        self.created.append(("lora", base_model, rank))
+        return self.trainer
+
+    async def create_training_client_from_state_async(self, path):
+        self.created.append(("init", path))
         return self.trainer
 
     async def create_training_client_from_state_with_optimizer_async(self, path):

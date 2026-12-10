@@ -64,6 +64,7 @@ def test_script_sets_up_the_recipe_and_passes_the_task_verbatim(name):
 
 
 def test_recipes_pin_the_harness_down():
+    assert harness.MODEL == "Rondo-Model"
     home = HOME
     env, files, _ = harness.claude_code(SID, home, "t")
     assert env["ANTHROPIC_API_KEY"] == SID and env["ANTHROPIC_BASE_URL"] == harness.SHIM
@@ -212,8 +213,17 @@ def test_config_loads_the_tasks_from_the_example():
     assert (cfg.harness, cfg.tasks_per_step, cfg.sessions_per_task, cfg.swanlab["mode"]) == ("claude_code", 1, 4, "online")
 
 
+def test_config_without_model_uses_the_legacy_default(tmp_path):
+    (tmp_path / "tasks.py").write_text("tasks = []\n")
+    text = (ROOT / "examples/smoke/config.yaml").read_text()
+    path = tmp_path / "legacy.yaml"
+    path.write_text("".join(line for line in text.splitlines(keepends=True) if not line.startswith("model:")))
+
+    assert config.load(path).model == config.DEFAULT_MODEL == "Qwen/Qwen3.5-4B:peft:256k"
+
+
 def test_config_keys_must_match_trainconfig(tmp_path):
-    """多了键、少了键都直接报错：配置里的每一项都有着落。"""
+    """多了键、少了无默认值键都直接报错：配置里的每一项都有着落。"""
     (tmp_path / "tasks.py").write_text("tasks = []\n")
     text = (ROOT / "examples/smoke/config.yaml").read_text()
     (tmp_path / "extra.yaml").write_text(text + "surprise: 1\n")
