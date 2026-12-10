@@ -165,7 +165,7 @@ def main() -> None:
     parser.add_argument("--harness", choices=list(harness.RECIPES), help="覆盖配置里的 harness")
     parser.add_argument("--sessions", type=int, help="每个任务几个 session，覆盖配置")
     parser.add_argument("--checkpoint", help="某一步存档的 weights URI（runs/<时间>/checkpoints.jsonl 里）")
-    parser.add_argument("--model", help="覆盖基座模型名（例：Qwen/Qwen3.8-27B）；不带 --checkpoint 时采这个基座")
+    parser.add_argument("--model", help="只覆盖本次独立 rollout 的基座；训练基座用 config.yaml 的 model")
     parser.add_argument("--port", type=int, default=9000, help="shim 监听的端口。两个评测同时跑：各占一个端口")
     args = parser.parse_args()
     cfg = config.load(args.config)
@@ -174,11 +174,14 @@ def main() -> None:
     harness.SHIM = f"http://host.docker.internal:{args.port}"  # 配方把它写进给 harness 的环境变量、配置文件
 
     trio.configure(sampling_request_max_in_flight=cfg.concurrency)  # 同 rondo.train：在途请求的默认上限是 16
-    sampler = trio.ServiceClient().create_sampling_client(args.model or config.MODEL, model_path=args.checkpoint)
+    model = args.model or cfg.model
+    sampler = trio.ServiceClient().create_sampling_client(model, model_path=args.checkpoint)
+    assert sampler.model_id == model, f"model mismatch: config={model}, sampler={sampler.model_id}"
+    print(f"PyTRIO base model: {sampler.model_id}", flush=True)
     shim = Shim(
         sampler,
         sampler.get_tokenizer(),
-        model=harness.MODEL,  # /v1/models 报给 harness 的名字
+        model=sampler.model_id,
         max_tokens=cfg.max_tokens,
         temperature=cfg.temperature,
         top_p=cfg.top_p,

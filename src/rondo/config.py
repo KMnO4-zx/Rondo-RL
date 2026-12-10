@@ -6,12 +6,10 @@ from pathlib import Path
 
 import yaml
 
-MODEL = "Qwen/Qwen3.5-4B:peft:256k"  # PyTRIO 上的模型；harness 看到的模型名只是标签
-
-
 @dataclass
 class TrainConfig:
     path: Path  # 这份 config.yaml
+    model: str  # PyTRIO 的模型 ID；新训基座和独立 rollout 的默认模型
     harness: str  # rondo.harness.RECIPES 里的一个
     tasks: list[dict]  # 任务列表；reward 的定义在每个任务的 test 里
     steps: int

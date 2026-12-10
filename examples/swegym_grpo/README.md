@@ -76,4 +76,4 @@ PYTHONPATH=src uv run python -m rondo.train examples/swegym_grpo/config.yaml
 
 要复现上表的成绩，先用 `--split validation` 准备测试集里的 15 道题。在同目录复制一份 `tasks.py`，让它读 `tasks.validation.jsonl`。再复制一份配置，让 `tasks` 指向这份脚本，设 `tasks_per_step: 15` 和 `sessions_per_task: 16`，用 `rondo.rollout` 跑这份配置。评测训练后的模型时加 `--checkpoint <weights URI>`，URI 在训练那次的 `runs/<时间>/checkpoints.jsonl` 里。
 
-每轮的统计在对应 runs 目录的 `stats.json`，配置键的含义见 `config.yaml` 和根目录 README。
+每轮的统计在对应 runs 目录的 `stats.json`，配置键的含义见 [config.yaml 参数说明](../../docs/configuration.md)。

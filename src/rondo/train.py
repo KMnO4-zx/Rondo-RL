@@ -26,7 +26,7 @@ import swanlab
 from tqdm import tqdm
 
 from pytrio_shim.shim import Shim, serve
-from rondo import config, harness, rollout, trajectory
+from rondo import config, rollout, trajectory
 from rondo.rollout import new_run_dir
 
 
@@ -67,6 +67,9 @@ async def loop(cfg, trainer, shim: Shim, run, run_dir: Path, first_step: int) ->
         picked = order[idx * cfg.tasks_per_step:(idx + 1) * cfg.tasks_per_step]
         clock = time.time()
         shim.sampler = await trainer.save_weights_and_get_sampling_client_async()
+        assert shim.sampler.model_id == trainer.model_id, (
+            f"model mismatch: trainer={trainer.model_id}, sampler={shim.sampler.model_id}"
+        )
         synced = time.time()
         sessions = await rollout.run(cfg, shim, step, run_dir / f"step-{step:04d}", position=1, picked=picked)
         rolled = time.time()
@@ -131,13 +134,14 @@ async def main(cfg) -> None:
     else:
         run_dir = new_run_dir()
         run = swanlab.init(config=cfg.path, **cfg.swanlab)
-        trainer = await service.create_lora_training_client_async(config.MODEL)
+        trainer = await service.create_lora_training_client_async(cfg.model)
         first_step = 0
-    print(f"run dir: {run_dir}", flush=True)
+    assert trainer.model_id == cfg.model, f"model mismatch: config={cfg.model}, trainer={trainer.model_id}"
+    print(f"run dir: {run_dir}\nPyTRIO base model: {trainer.model_id}", flush=True)
     shim = Shim(
         None,  # sampler：每一步同步权重之后才有
         trainer.get_tokenizer(),
-        model=harness.MODEL,
+        model=cfg.model,
         max_tokens=cfg.max_tokens,
         temperature=cfg.temperature,
         top_p=cfg.top_p,

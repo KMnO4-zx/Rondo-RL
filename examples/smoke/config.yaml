@@ -1,6 +1,7 @@
 # 冒烟：让 harness 在容器里完成一个小任务，只看流程通不通。
-# 每个键的含义见 src/rondo/config.py；路径都相对本目录。
+# 参数说明见 docs/configuration.md；路径都相对本目录。
 
+model: Qwen/Qwen3.5-4B:peft:256k # PyTRIO 训练基座，也是独立 rollout 的默认模型
 harness: claude_code # claude_code / codex / kimi_code / pi / opencode / dsh
 tasks: tasks.py
 
@@ -13,7 +14,7 @@ max_turns: 20 # 每个 session 最多请求模型这么多次
 max_tokens: 8192 # 每次回复最多生成多少 token
 thinking: true # 是否开启 Qwen thinking；训练和验证评测共用
 reasoning_budget: null # 思考 token 上限；例如 8192，但必须小于 max_tokens。null 表示不主动闭合
-mcp: null # 可选远程 MCP；格式见 README，task["mcp"] 可覆盖
+mcp: null # 可选远程 MCP；格式见 docs/configuration.md，task["mcp"] 可覆盖
 temperature: 1.0
 top_p: 1.0
 timeout: 600 # 一个 session 最多跑多少秒
