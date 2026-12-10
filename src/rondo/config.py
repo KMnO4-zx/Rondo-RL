@@ -19,7 +19,7 @@ class TrainConfig:
     tasks_per_step: int  # 每步抽几道题
     sessions_per_task: int  # 每道题几个 session，也就是 GRPO 的组大小
     concurrency: int  # 同时最多跑几个 session（PyTRIO 的在途请求上限也设成这个数，SDK 默认 16）
-    max_turns: int  # 每个 session 最多请求模型这么多次，shim 执行
+    max_turns: int  # 每个 session 最多请求模型这么多次（含 compaction），shim 执行
     max_tokens: int  # 每次回复最多生成多少 token
     temperature: float
     top_p: float
@@ -29,6 +29,9 @@ class TrainConfig:
     save_every: int  # 每隔多少 step 存一次档（最后一步一定存），0 表示只在最后一步存
     resume: str | None  # 上次的 runs/<时间> 目录：从这里接着训
     swanlab: dict  # 原样展开成 swanlab.init 的关键字参数
+    context_window: int | None = None  # Codex 的上下文预算；null 表示沿用 harness 默认值
+    compact_token_limit: int | None = None  # 自动 compaction 的触发阈值；要求显式设置 context_window
+    max_compactions: int | None = None  # 每个 session 允许的 compaction 次数；0 禁止，null 不限制
     thinking: bool = True  # Qwen chat template 是否开启思考；训练和评测共用
     reasoning_budget: int | None = None  # 思考 token 上限；必须小于 max_tokens，null 表示不主动闭合
     mcp: dict | None = None  # 可选远程 MCP：{名字: {url, headers}}；task["mcp"] 可覆盖
@@ -40,6 +43,17 @@ class TrainConfig:
     def __post_init__(self):
         if self.init_from and self.resume:
             raise ValueError("init_from and resume are mutually exclusive")
+        if self.context_window is not None and (type(self.context_window) is not int or self.context_window <= 0):
+            raise ValueError("context_window must be a positive integer")
+        if self.compact_token_limit is not None:
+            if type(self.compact_token_limit) is not int or self.compact_token_limit <= 0:
+                raise ValueError("compact_token_limit must be a positive integer")
+            if self.context_window is None:
+                raise ValueError("compact_token_limit requires context_window")
+            if self.compact_token_limit >= self.context_window:
+                raise ValueError("compact_token_limit must be smaller than context_window")
+        if self.max_compactions is not None and (type(self.max_compactions) is not int or self.max_compactions < 0):
+            raise ValueError("max_compactions must be a nonnegative integer")
 
 
 def load(path) -> TrainConfig:

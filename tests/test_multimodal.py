@@ -267,3 +267,17 @@ async def test_reasoning_budget_continuation_retains_images(tokenizer):
     assert record["response_train_mask"][:4] == [True, True, False, True]
     datum = trajectory.sequence([record], 0.5)
     assert len(datum.model_input) == len(datum.loss_fn_inputs["advantages"])
+
+
+
+def test_multimodal_compaction_summary_is_masked_without_misaligning_images():
+    first, compact = multimodal_requests()
+    compact["is_compaction"] = True
+    compact["response_train_mask"] = [True]  # is_compaction 是最终防线，不能误训摘要
+    datum = trajectory.sequence([first, compact], 0.5)
+
+    assert len(datum.model_input) == len(datum.loss_fn_inputs["advantages"]) == 12
+    assert sum(isinstance(chunk, multimodal.trio.ImageChunk) for chunk in datum.model_input.chunks) == 2
+    assert list(datum.loss_fn_inputs["target_tokens"].data) == [0, 0, 0, 0, 20, 21, 12, 0, 0, 0, 0, 22]
+    assert list(datum.loss_fn_inputs["logprobs"].data) == pytest.approx([0, 0, 0, 0, -0.2, -0.3, 0, 0, 0, 0, 0, 0])
+    assert list(datum.loss_fn_inputs["advantages"].data) == [0, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 0, 0, 0]

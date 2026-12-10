@@ -30,6 +30,11 @@ class Session:
     requests: list[dict] = field(default_factory=list)  # 每次模型请求一条
     memo: dict[str, tuple[str, str]] = field(default_factory=dict)  # 回放键 → (思考前缀, 工具调用原文)
     limited: bool = False  # 被 max_turns 拦下过。rollout 靠它认出"撞上轮数上限"，不看 harness 的退出码
+    decision_turns: int = 0  # compaction 不算机器人决策轮
+    compactions: int = 0
+    context_segment: int = 0
+    blocked_compactions: int = 0
+    compaction_limited: bool = False
 
 
 @dataclass
@@ -50,7 +55,8 @@ class Shim:
     max_tokens: int = 8192
     temperature: float = 1.0
     top_p: float = 1.0
-    max_turns: int = 50  # 每个 session 最多请求这么多次
+    max_turns: int = 50  # 每个 session 最多请求这么多次（含 compaction）
+    max_compactions: int | None = None  # 允许的摘要生成次数；0 禁止，None 不限制
     thinking: bool = True  # Qwen chat template 是否开启思考
     reasoning_budget: int | None = None  # 思考 token 上限；None 表示单次采样，不主动闭合
     image_processor: object = None  # 默认按 tokenizer 的基座模型懒加载；测试可注入
@@ -148,7 +154,7 @@ class Shim:
             forced_close,
         )
 
-    async def sample(self, session: Session, prompt, api, body: dict) -> dict:
+    async def sample(self, session: Session, prompt, api, body: dict, is_compaction: bool = False) -> dict:
         """PyTRIO 采样 → 这条请求的回复；同时把 prompt / response 的 token 和 logprobs 记下来。"""
         if isinstance(prompt, list):
             prompt = multimodal.RenderedPrompt.text(prompt)
@@ -162,6 +168,8 @@ class Shim:
         else:
             prefix, answer = "", text
         content, calls = template.parse_tool_calls(answer)
+        if is_compaction:
+            calls = []
         for call in calls:
             call["id"] = f"call_{uuid4().hex[:24]}"
             session.memo[call["id"]] = (prefix, call["raw"])
@@ -172,10 +180,14 @@ class Shim:
             {
                 "api": api.__name__.rsplit(".", 1)[-1],
                 "turn": len(session.requests) + 1,
+                "decision_turn_id": None if is_compaction else session.decision_turns + 1,
+                "is_compaction": is_compaction,
+                "compaction_index": session.compactions + 1 if is_compaction else session.compactions,
+                "context_segment_id": session.context_segment,
                 "prompt_tokens": prompt.tokens,
                 "prompt_length": len(prompt),
                 "response_tokens": generated.tokens,
-                "response_train_mask": generated.train_mask,
+                "response_train_mask": [False] * len(generated.tokens) if is_compaction else generated.train_mask,
                 "logprobs": generated.logprobs,
                 "stop_reason": generated.stop_reason,
                 "reasoning_tokens": generated.reasoning_tokens,
@@ -187,6 +199,11 @@ class Shim:
             | ({"prompt_layout": prompt.layout} if prompt.has_images else {})
             | ({"body": body} if self.keep_requests else {})
         )
+        if is_compaction:
+            session.compactions += 1
+            session.context_segment += 1
+        else:
+            session.decision_turns += 1
         if self.on_request:
             self.on_request(session.requests[-1])
         return {
@@ -198,12 +215,21 @@ class Shim:
 
     async def handle(self, api, request: Request) -> StreamingResponse:
         session = self.session(request)
+        body = await request.json()
+        if session.compaction_limited:
+            raise HTTPException(400, f"session {session.id} reached the compaction limit")
         if len(session.requests) >= self.max_turns:
             session.limited = True
             raise HTTPException(
                 400, f"session {session.id} reached the turn limit ({self.max_turns})"
             )
-        body = await request.json()
+        is_compaction = api is responses and responses.is_compaction_request(body, request.headers)
+        if is_compaction and self.max_compactions is not None and session.compactions >= self.max_compactions:
+            session.compaction_limited = True
+            session.blocked_compactions += 1
+            raise HTTPException(
+                400, f"session {session.id} reached the compaction limit ({self.max_compactions})"
+            )
         # 上一轮采样出来的 token 原样留在这一轮 prompt 的开头（harness 没改写历史的话），见 render_prompt
         messages, tools = api.parse_request(body)
         prompt = multimodal.render_input(
@@ -220,7 +246,7 @@ class Shim:
             "created": int(time.time()),
             "input_tokens": len(prompt),
         }
-        task = asyncio.create_task(self.sample(session, prompt, api, body))
+        task = asyncio.create_task(self.sample(session, prompt, api, body, is_compaction))
         return StreamingResponse(
             self.stream(api, reply, body["model"], task),
             media_type="text/event-stream",

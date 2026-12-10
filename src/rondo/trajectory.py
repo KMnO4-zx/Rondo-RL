@@ -2,12 +2,34 @@
 
 一条训练序列 = 第 1 轮 prompt + Σ（采样得到的 response token + 模板渲染出的间隔）。
 response 的位置有 logprobs 和 advantage；间隔（工具结果、下一轮的生成提示）只做上下文。
-图片按 expected_tokens 展开，强制补入的思考闭合符与图片、工具结果一样不携带训练信号。
+图片按 expected_tokens 展开，强制补入的思考闭合符、compaction 摘要与图片、工具结果一样不携带训练信号。
 """
+
+from dataclasses import dataclass
 
 import pytrio as trio
 
 from pytrio_shim import multimodal
+
+
+@dataclass(frozen=True)
+class TrajectorySegment:
+    """一条原始轨迹中的一条训练链；PyTRIO 只接收其中的 datum。"""
+
+    trajectory_id: str
+    context_segment_id: int
+    chain_index: int
+    datum: trio.Datum
+
+
+def segment_id(request: dict) -> int:
+    return request.get("context_segment_id", 0)
+
+
+def train_mask(request: dict) -> list[bool]:
+    if request.get("is_compaction", False):
+        return [False] * len(request["response_tokens"])
+    return request.get("response_train_mask", [True] * len(request["response_tokens"]))
 
 
 def prompt_layout(request: dict) -> list:
@@ -33,10 +55,11 @@ def linked(prev: dict, cur: dict) -> bool:
 
 
 def chains(requests: list[dict]) -> list[list[dict]]:
-    """把一个 session 的请求串成链：接得上的归一条，接不上的地方断开。"""
+    """把一个 session 的请求串成链：compact 分段或 token 前缀接不上时另起一条。"""
     groups = []
     for r in requests:
-        if not groups or not linked(groups[-1][-1], r):
+        previous = groups[-1][-1] if groups else None
+        if previous is None or segment_id(previous) != segment_id(r) or not linked(previous, r):
             groups.append([])
         groups[-1].append(r)
     return groups
@@ -75,7 +98,7 @@ def sequence(chain: list[dict], advantage: float) -> trio.Datum:
         layout += prompt_layout(r)[gap:]
         logprobs += [0.0] * (len(tokens) - 1 - len(logprobs))
         advantages += [0.0] * (len(tokens) - 1 - len(advantages))
-        mask = r.get("response_train_mask", [True] * len(r["response_tokens"]))
+        mask = train_mask(r)
         logprobs += [lp if train else 0.0 for lp, train in zip(r["logprobs"], mask, strict=True)]
         advantages += [advantage if train else 0.0 for train in mask]
         tokens += r["response_tokens"]
@@ -89,8 +112,8 @@ def sequence(chain: list[dict], advantage: float) -> trio.Datum:
     return datum
 
 
-def build(sessions: list[dict], vocab: int) -> tuple[list[trio.Datum], dict]:
-    """一步的所有 session → (训练样本, 指标)。advantage = reward − 同组 reward 的均值；整组 reward 相同的没有梯度，跳过。
+def build_segments(sessions: list[dict], vocab: int) -> tuple[list[TrajectorySegment], dict]:
+    """一步的所有 session → (带原轨迹归属的训练链, 指标)。advantage = reward − 同组 reward 的均值；整组 reward 相同的没有梯度，跳过。
 
     vocab 是 len(tokenizer)。采样器偶尔会采到词表以外的 token id（模型的输出层比 tokenizer 的词表长，多出来的位置从没用过；
     73 步训练里遇到过一次）。这种 id 没有文字，harness 看不到它，可 render_prompt 回放采样时的 token，它就留在这个
@@ -102,7 +125,7 @@ def build(sessions: list[dict], vocab: int) -> tuple[list[trio.Datum], dict]:
     mean_reward = {task: sum(rewards) / len(rewards) for task, rewards in groups.items()}
 
     data, metrics = [], {"trajectory/chains": 0, "trajectory/breaks": 0, "trajectory/outside_vocab": 0, "trajectory/trainable_tokens": 0}
-    for s in sessions:
+    for session_index, s in enumerate(sessions):
         split = chains(s["requests"])
         metrics["trajectory/chains"] += len(split)
         metrics["trajectory/breaks"] += max(len(split) - 1, 0)
@@ -111,11 +134,17 @@ def build(sessions: list[dict], vocab: int) -> tuple[list[trio.Datum], dict]:
             # 只查 response 就够：链里的 prompt 要么是 tokenizer 编出来的，要么是前面的 prompt + response 原样回放
             kept = [chain for chain in split if all(t < vocab for r in chain for t in r["response_tokens"])]
             metrics["trajectory/outside_vocab"] += len(split) - len(kept)
-            data += [sequence(chain, advantage) for chain in kept]
+            data += [
+                TrajectorySegment(
+                    trajectory_id=s.get("sid", f"session-{session_index}"),
+                    context_segment_id=segment_id(chain[0]),
+                    chain_index=chain_index,
+                    datum=sequence(chain, advantage),
+                )
+                for chain_index, chain in enumerate(kept)
+            ]
             metrics["trajectory/trainable_tokens"] += sum(
-                sum(r.get("response_train_mask", [True] * len(r["response_tokens"])))
-                for chain in kept
-                for r in chain
+                sum(train_mask(r)) for chain in kept for r in chain
             )
     turns = [len(s["requests"]) for s in sessions]
     links = sum(turns) - sum(t > 0 for t in turns)  # 相邻两次请求之间的衔接处
@@ -124,3 +153,9 @@ def build(sessions: list[dict], vocab: int) -> tuple[list[trio.Datum], dict]:
         # 接续率：上一轮的 prompt + response 原样留在下一轮 prompt 里的比例（harness 改写历史、压缩上下文会断链）
         "trajectory/continuation_rate": 1 - metrics["trajectory/breaks"] / max(1, links),
     }
+
+
+def build(sessions: list[dict], vocab: int) -> tuple[list[trio.Datum], dict]:
+    """保留原有 Datum 列表接口；需要跨 compact 聚合时使用 build_segments。"""
+    segments, metrics = build_segments(sessions, vocab)
+    return [segment.datum for segment in segments], metrics

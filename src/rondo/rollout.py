@@ -40,6 +40,10 @@ def turn(r: dict) -> dict:
     """轨迹文件里的一行：去掉 token 和 logprobs，只留人读的字段。"""
     return {
         "turn": r["turn"],
+        "decision_turn_id": r.get("decision_turn_id"),
+        "is_compaction": r.get("is_compaction", False),
+        "compaction_index": r.get("compaction_index", 0),
+        "context_segment_id": r.get("context_segment_id", 0),
         "prompt_tokens": r.get("prompt_length", len(r["prompt_tokens"])),
         "response_tokens": len(r["response_tokens"]),
         "seconds": r["seconds"],
@@ -61,7 +65,10 @@ async def session(item: dict, cfg, shim: Shim, out_dir: Path, semaphore) -> dict
         try:
             await asyncio.shield(starting)
             code, out, err, timed_out = await asyncio.to_thread(
-                box.run, sid, harness.script(item["harness"], sid, task, cfg.mcp), cfg.timeout
+                box.run, sid, harness.script(
+                    item["harness"], sid, task, cfg.mcp,
+                    context_window=cfg.context_window, compact_token_limit=cfg.compact_token_limit,
+                ), cfg.timeout
             )
             if out:
                 (out_dir / f"{sid}.harness.jsonl").write_text(out)
@@ -69,6 +76,8 @@ async def session(item: dict, cfg, shim: Shim, out_dir: Path, semaphore) -> dict
                 (out_dir / f"{sid}.harness.err").write_text(err)
             if timed_out:
                 failed = "timeout"
+            elif shim.sessions[sid].compaction_limited:
+                failed = "compaction limit"
             elif shim.sessions[sid].limited:  # 被 max_turns 拦下的。Codex、Claude Code 以退出码 1 结束，pi 以 0 结束：按原因记，不看退出码
                 failed = "turn limit"
             elif code:
@@ -77,13 +86,14 @@ async def session(item: dict, cfg, shim: Shim, out_dir: Path, semaphore) -> dict
                 failed = None
             eval_start = time.time()
             # 超时的不评：harness 还在容器里跑，文件还在变。
-            # 撞上轮数上限（shim 回 400，harness 退出）或者中途崩了的照常评：改动都还在容器里，
+            # 撞上请求数或 compaction 上限（shim 回 400，harness 退出）或者中途崩了的照常评：改动都还在容器里，
             # 评的是改动对不对，不是 harness 有没有体面地收尾
             reward = 0.0 if timed_out else await asyncio.to_thread(eval.score, sid, task, cfg.eval_timeout, out_dir)
         finally:
             await asyncio.gather(starting, return_exceptions=True)  # Ctrl+C 时 docker run 可能还没结束：等它结束再关容器
             box.remove(sid)  # 同步调用：Ctrl+C 取消到这里时也一定把容器删掉
             box.remove(f"{sid}-eval")  # 评分做到一半被打断时，评分容器也要关：不然要等它跑完，进程才退得出
+            state = shim.sessions[sid]
             requests = shim.close(sid)
 
         result = {
@@ -94,6 +104,10 @@ async def session(item: dict, cfg, shim: Shim, out_dir: Path, semaphore) -> dict
             "failed": failed,
             "seconds": round(eval_start - start, 1),
             "eval_seconds": round(time.time() - eval_start, 1),
+            "decision_turns": state.decision_turns,
+            "compactions": state.compactions,
+            "context_segments": len({r.get("context_segment_id", 0) for r in requests}),
+            "blocked_compactions": state.blocked_compactions,
             "requests": requests,
         }
         (out_dir / f"{sid}.trace.jsonl").write_text(
@@ -154,6 +168,10 @@ def stats(sessions: list[dict]) -> dict:
         "rollout/reward_mean": mean(rewards),
         "rollout/reward_std": pstdev(rewards),
         "rollout/zero_variance_groups": mean(len(set(g)) == 1 for g in groups.values()),
+        "rollout/decision_turns_mean": mean(s.get("decision_turns", len(s["requests"])) for s in sessions),
+        "rollout/compactions": sum(s.get("compactions", 0) for s in sessions),
+        "rollout/context_segments": sum(s.get("context_segments", len(trajectory.chains(s["requests"]))) for s in sessions),
+        "rollout/blocked_compactions": sum(s.get("blocked_compactions", 0) for s in sessions),
         "rollout/eval_seconds": mean(s["eval_seconds"] for s in sessions),
     }
 
@@ -186,6 +204,7 @@ def main() -> None:
         temperature=cfg.temperature,
         top_p=cfg.top_p,
         max_turns=cfg.max_turns,
+        max_compactions=cfg.max_compactions,
         thinking=cfg.thinking,
         reasoning_budget=cfg.reasoning_budget,
         keep_requests=True,  # 只 rollout 的时候把请求体也记下来

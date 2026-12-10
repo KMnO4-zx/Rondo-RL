@@ -9,6 +9,7 @@
     crash  和 solve 一样把文件写出来，但最后以退出码 3 结束     hang  第 1 轮之后卡住，直到被杀
 
 FAKE_AGENT_IMAGE 设为 data URI 时，第二轮按当前 harness 的原生协议在工具结果里带回图片。
+FAKE_AGENT_COMPACT=1 时，在第二轮前多发一次带 Codex compaction metadata 的请求。
 """
 
 import json
@@ -115,6 +116,12 @@ def main() -> None:
     following = APIS[api]["next"](request, reply, [result])
     if image := os.environ.get("FAKE_AGENT_IMAGE"):
         following = add_image(name, api, following, result, image)
+    if os.environ.get("FAKE_AGENT_COMPACT") == "1":
+        compacted = json.loads(json.dumps(following))
+        compacted["client_metadata"] = {
+            "x-codex-turn-metadata": json.dumps({"request_kind": "compaction"})
+        }
+        ask(api, base, key, compacted)
     reply = ask(api, base, key, following)
     task = sys.stdin.read() if name in ("opencode", "dsh") else sys.argv[-1]  # OpenCode、dsh 的任务从 stdin 来
     print(json.dumps({"type": "result", "mode": mode, "text": reply["text"], "task": task}))

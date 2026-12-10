@@ -60,7 +60,7 @@ def claude_code(sid: str, home: str, instruction: str, mcp=None):
     return env, files, command
 
 
-def codex(sid: str, home: str, instruction: str, mcp=None):
+def codex(sid: str, home: str, instruction: str, mcp=None, context_window=None, compact_token_limit=None):
     """Codex 使用 OpenAI Responses 协议。自定义一个 provider 把地址指到 shim，key 从环境变量 RONDO_API_KEY 读。
     不用自带的 openai provider：它会先用 WebSocket 连 /responses，连不上才退回 HTTP，每个 session 白等十几秒。"""
     env = {"CODEX_HOME": f"{home}/codex", "RONDO_API_KEY": sid}
@@ -68,7 +68,12 @@ def codex(sid: str, home: str, instruction: str, mcp=None):
 check_for_update_on_startup = false
 analytics.enabled = false
 web_search = "disabled"
-
+"""
+    if context_window is not None:
+        config += f"model_context_window = {context_window}\n"
+    if compact_token_limit is not None:
+        config += f"model_auto_compact_token_limit = {compact_token_limit}\n"
+    config += f"""
 [model_providers.rondo]
 name = "rondo"
 base_url = "{SHIM}/v1"
@@ -326,10 +331,13 @@ def dsh(sid: str, home: str, instruction: str, mcp=None):
 RECIPES = {"claude_code": claude_code, "codex": codex, "kimi_code": kimi_code, "pi": pi, "opencode": opencode, "dsh": dsh}
 
 
-def script(name: str, sid: str, task: dict, mcp=None) -> str:
+def script(name: str, sid: str, task: dict, mcp=None, context_window=None, compact_token_limit=None) -> str:
     """一个 session 在容器里执行的整段 bash：设环境变量、写配置文件、任务的 setup、进工作目录、启动 harness。"""
     mcp = task.get("mcp", mcp)
-    env, files, command = RECIPES[name](sid, f"/home/rondo/{sid}", task["instruction"], mcp)
+    env, files, command = RECIPES[name](
+        sid, f"/home/rondo/{sid}", task["instruction"], mcp,
+        **({"context_window": context_window, "compact_token_limit": compact_token_limit} if name == "codex" else {}),
+    )
     lines = [f"export PATH={MOUNT}/node/bin:{MOUNT}/node_modules/.bin:$PATH"]
     lines += [f"export {key}={shlex.quote(value)}" for key, value in env.items()]
     for path, content in files.items():

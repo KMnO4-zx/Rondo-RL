@@ -5,7 +5,7 @@
 每一步（全走 PyTRIO 的异步 API）：
   1. save_weights_and_get_sampling_client_async()：把当前权重交给 shim，rollout 用它采样
   2. rollout.run：开容器、跑 harness、评分
-  3. trajectory.build：reward → 组内 advantage → Datum
+  3. trajectory.build_segments：reward → 组内 advantage → 带轨迹归属的 Datum
   4. forward_backward_async → optim_step_async
   5. 按 save_every 存档（最后一步一定存），把这步的 metrics 用 swanlab.log 记一行
 
@@ -73,7 +73,8 @@ async def loop(cfg, trainer, shim: Shim, run, run_dir: Path, first_step: int) ->
         synced = time.time()
         sessions = await rollout.run(cfg, shim, step, run_dir / f"step-{step:04d}", position=1, picked=picked)
         rolled = time.time()
-        data, metrics = trajectory.build(sessions, len(shim.tokenizer))
+        segments, metrics = trajectory.build_segments(sessions, len(shim.tokenizer))
+        data = [segment.datum for segment in segments]
         remote = {}
         if data:  # 各组的 reward 都相同时 advantage 全为 0，没有可训练的样本：这一步不更新
             out = await (await trainer.forward_backward_async(
@@ -151,6 +152,7 @@ async def main(cfg) -> None:
         temperature=cfg.temperature,
         top_p=cfg.top_p,
         max_turns=cfg.max_turns,
+        max_compactions=cfg.max_compactions,
         thinking=cfg.thinking,
         reasoning_budget=cfg.reasoning_budget,
     )

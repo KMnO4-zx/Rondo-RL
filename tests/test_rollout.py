@@ -94,6 +94,10 @@ async def test_rollout_takes_each_session_from_container_to_reward(name, tokeniz
         "rollout/reward_mean": 0.5,
         "rollout/reward_std": 0.5,
         "rollout/zero_variance_groups": 0.0,
+        "rollout/decision_turns_mean": 1.75,
+        "rollout/compactions": 0,
+        "rollout/context_segments": 4,
+        "rollout/blocked_compactions": 0,
     }
     assert 0 <= eval_seconds < 60
 
@@ -204,3 +208,53 @@ def test_new_run_dir_is_stamped_with_the_time(tmp_path, monkeypatch):
             parents=True, exist_ok=True
         )
     assert rollout.new_run_dir().name == time.strftime("%Y%m%d-%H%M%S", time.localtime(taken + 3))
+
+
+
+async def test_rollout_records_and_masks_a_compaction(tokenizer, tmp_path, monkeypatch, fake_docker):
+    monkeypatch.setenv("FAKE_AGENT_COMPACT", "1")
+    cfg = smoke_config("codex")
+    cfg.sessions_per_task = 1
+    cfg.context_window, cfg.compact_token_limit, cfg.max_compactions = 65536, 57344, 1
+    shim = Shim(sampler(tokenizer), tokenizer, model=MODEL, max_compactions=cfg.max_compactions)
+    server = serve(shim, 0)
+    monkeypatch.setattr(harness, "SHIM", f"http://127.0.0.1:{port(server)}")
+    try:
+        [session] = await rollout.run(cfg, shim, 0, tmp_path / "out")
+    finally:
+        server.should_exit = True
+
+    assert (session["reward"], session["failed"]) == (1.0, None)
+    assert (session["decision_turns"], session["compactions"], session["context_segments"]) == (2, 1, 2)
+    assert session["blocked_compactions"] == 0 and len(session["requests"]) == 3
+    assert not any(session["requests"][1]["response_train_mask"])
+    trace = [json.loads(line) for line in (tmp_path / "out" / f"{session['sid']}.trace.jsonl").read_text().splitlines()]
+    assert [row["is_compaction"] for row in trace] == [False, True, False]
+    assert [row["decision_turn_id"] for row in trace] == [1, None, 2]
+    assert [row["context_segment_id"] for row in trace] == [0, 0, 1]
+    result = json.loads((tmp_path / "out" / f"{session['sid']}.result.json").read_text())
+    assert (result["turns"], result["decision_turns"], result["compactions"]) == (3, 2, 1)
+    summary = rollout.stats([session])
+    assert summary["rollout/decision_turns_mean"] == 2
+    assert summary["rollout/compactions"] == 1
+    assert summary["rollout/context_segments"] == 2
+    assert not any(fake_docker.iterdir()) and shim.sessions == {}
+
+
+async def test_rollout_scores_existing_work_when_compaction_is_disabled(tokenizer, tmp_path, monkeypatch, fake_docker):
+    monkeypatch.setenv("FAKE_AGENT_COMPACT", "1")
+    cfg = smoke_config("codex")
+    cfg.sessions_per_task, cfg.max_compactions = 1, 0
+    shim = Shim(sampler(tokenizer), tokenizer, model=MODEL, max_compactions=0)
+    server = serve(shim, 0)
+    monkeypatch.setattr(harness, "SHIM", f"http://127.0.0.1:{port(server)}")
+    try:
+        [session] = await rollout.run(cfg, shim, 0, tmp_path / "out")
+    finally:
+        server.should_exit = True
+
+    assert (session["reward"], session["failed"]) == (1.0, "compaction limit")
+    assert len(session["requests"]) == 1 and session["decision_turns"] == 1
+    assert (session["compactions"], session["blocked_compactions"]) == (0, 1)
+    assert rollout.stats([session])["rollout/blocked_compactions"] == 1
+    assert not any(fake_docker.iterdir()) and shim.sessions == {}

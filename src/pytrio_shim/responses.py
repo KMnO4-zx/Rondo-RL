@@ -7,6 +7,23 @@ from pytrio_shim.template import content_of
 TAIL = ""
 
 
+def is_compaction_request(body: dict, headers) -> bool:
+    """读取 Codex 显式标记的请求类型；body 中的 metadata 优先于 HTTP header。"""
+    key = "x-codex-turn-metadata"
+    client_metadata = body.get("client_metadata")
+    values = (client_metadata.get(key) if isinstance(client_metadata, dict) else None, headers.get(key))
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        try:
+            metadata = json.loads(value)
+        except ValueError:
+            continue
+        if isinstance(metadata, dict) and "request_kind" in metadata:
+            return metadata["request_kind"] == "compaction"
+    return False
+
+
 def parse_request(body):
     """请求 → (messages, tools)。input 里的 message / function_call / function_call_output 各归各位；
     reasoning 项丢弃。"""

@@ -232,3 +232,58 @@ def test_config_keys_must_match_trainconfig(tmp_path):
         config.load(tmp_path / "extra.yaml")
     with pytest.raises(TypeError, match="lr"):
         config.load(tmp_path / "missing.yaml")
+
+
+
+def test_codex_context_budget_is_written_from_yaml_values():
+    _, files, _ = harness.codex(
+        SID, HOME, "t", context_window=65536, compact_token_limit=57344,
+    )
+    codex = tomllib.loads(files[f"{HOME}/codex/config.toml"])
+    assert codex["model_context_window"] == 65536
+    assert codex["model_auto_compact_token_limit"] == 57344
+
+    script = harness.script(
+        "codex", SID, TASK, context_window=65536, compact_token_limit=57344,
+    )
+    assert "model_context_window = 65536" in script
+    assert "model_auto_compact_token_limit = 57344" in script
+
+    _, files, _ = harness.codex(SID, HOME, "t")
+    legacy = tomllib.loads(files[f"{HOME}/codex/config.toml"])
+    assert "model_context_window" not in legacy
+    assert "model_auto_compact_token_limit" not in legacy
+
+
+def test_context_and_compaction_options_are_loaded_from_config(tmp_path):
+    source = (ROOT / "examples/smoke/config.yaml").read_text()
+    source = source.replace("context_window: null", "context_window: 65536", 1)
+    source = source.replace("compact_token_limit: null", "compact_token_limit: 57344", 1)
+    source = source.replace("max_compactions: null", "max_compactions: 2", 1)
+    (tmp_path / "tasks.py").write_text("tasks = []\n")
+    path = tmp_path / "config.yaml"
+    path.write_text(source)
+
+    cfg = config.load(path)
+    assert (cfg.context_window, cfg.compact_token_limit, cfg.max_compactions) == (65536, 57344, 2)
+
+
+@pytest.mark.parametrize(("field", "value", "message"), [
+    ("context_window", 0, "context_window"),
+    ("context_window", True, "context_window"),
+    ("compact_token_limit", 0, "compact_token_limit"),
+    ("compact_token_limit", 57344, "requires context_window"),
+    ("max_compactions", -1, "max_compactions"),
+])
+def test_context_and_compaction_options_are_validated(field, value, message):
+    cfg = config.load(ROOT / "examples/smoke/config.yaml")
+    setattr(cfg, field, value)
+    with pytest.raises(ValueError, match=message):
+        cfg.__post_init__()
+
+
+def test_compaction_threshold_must_fit_inside_the_context_window():
+    cfg = config.load(ROOT / "examples/smoke/config.yaml")
+    cfg.context_window = cfg.compact_token_limit = 65536
+    with pytest.raises(ValueError, match="smaller than context_window"):
+        cfg.__post_init__()

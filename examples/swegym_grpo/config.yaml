@@ -10,8 +10,11 @@ tasks_per_step: 4
 sessions_per_task: 16 # 组大小：每道题 16 个 session，每步一共 64 个
 concurrency: 32 # 服务器完整训练时，每步的 64 个 session 最多同时跑 32 个
 
-max_turns: 50 # 每个 session 最多请求模型这么多次
+max_turns: 50 # 每个 session 最多请求模型这么多次（含 compaction）
 max_tokens: 8192 # 每次回复最多生成多少 token
+context_window: null # Codex 上下文预算；null 表示沿用 harness 默认值
+compact_token_limit: null # 自动 compaction 触发阈值；设置时也需要 context_window
+max_compactions: null # 每个 session 允许的 compaction 次数；0 禁止，null 不限制
 thinking: true # 是否开启 Qwen thinking；训练和验证评测共用
 reasoning_budget: null # 思考 token 上限；例如 8192，但必须小于 max_tokens。null 表示不主动闭合
 mcp: null # 可选远程 MCP；格式见 docs/configuration.md，task["mcp"] 可覆盖

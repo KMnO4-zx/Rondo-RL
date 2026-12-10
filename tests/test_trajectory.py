@@ -120,3 +120,29 @@ def test_training_data_passes_the_sdks_validation_and_batching(tokenizer):
     assert list(payload.data[0].target_ids) == values(data[0], "target_tokens")
     assert list(payload.data[0].logprobs) == [0.0, -1.0, -1.0, -1.0, 0.0, 0.0, -1.0, -1.0]
     assert list(payload.data[0].advantages) == [0.0, 0.5, 0.5, 0.5, 0.0, 0.0, 0.5, 0.5]
+
+
+
+def test_compaction_segments_keep_their_trajectory_and_mask_the_summary():
+    first = request([1, 2], [3, 4]) | {"context_segment_id": 0, "decision_turn_id": 1}
+    compact = request([1, 2, 3, 4, 9], [5, 6]) | {
+        "context_segment_id": 0, "is_compaction": True, "decision_turn_id": None,
+    }
+    following = request([20, 21], [22]) | {"context_segment_id": 1, "decision_turn_id": 2}
+    assert trajectory.chains([first, compact, following]) == [[first, compact], [following]]
+
+    datum = trajectory.sequence([first, compact], 0.5)
+    assert values(datum, "logprobs") == [0.0, -1.0, -1.0, 0.0, 0.0, 0.0]
+    assert values(datum, "advantages") == [0.0, 0.5, 0.5, 0.0, 0.0, 0.0]
+
+    sessions = [
+        {"sid": "robot-0", "task": "t", "reward": 1.0, "requests": [first, compact, following]},
+        {"task": "t", "reward": 0.0, "requests": []},
+    ]
+    segments, metrics = trajectory.build_segments(sessions, vocab=100)
+    assert [(s.trajectory_id, s.context_segment_id, s.chain_index) for s in segments] == [
+        ("robot-0", 0, 0), ("robot-0", 1, 1),
+    ]
+    assert metrics["trajectory/trainable_tokens"] == 3
+    data, _ = trajectory.build(sessions, vocab=100)
+    assert data == [segment.datum for segment in segments]

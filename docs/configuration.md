@@ -14,8 +14,11 @@ sessions_per_task: 16            # 每组独立轨迹数，即 GRPO 的 K
 concurrency: 32                  # 本地 session 与 PyTRIO 在途请求的上限
 
 # 每个 session 的生成与执行
-max_turns: 50                    # 最多模型请求次数，不是机器人动作数
+max_turns: 50                    # 最多模型请求次数（含 compaction），不是机器人决策数
 max_tokens: 8192                 # 单次回复的总 token 上限：思考、正文、工具调用共用
+context_window: null             # Codex 上下文预算；null 表示沿用 harness 默认值
+compact_token_limit: null        # 自动 compaction 触发阈值；设置时也需要 context_window
+max_compactions: null            # 每 session 允许的摘要次数；0 禁止，null 不限制
 thinking: true                   # 是否启用 Qwen thinking；默认 true，训练与评测共用
 reasoning_budget: null           # 思考 token 上限；默认 null 表示不主动闭合
 temperature: 1.0                 # 采样温度
@@ -58,6 +61,40 @@ reasoning_budget: 8192
 ```
 
 `Qwen/Qwen3.8-27B` 不带 `:peft:256k` 后缀，以模型目录返回的 ID 为准。启用预算时必须 `thinking: true` 且 `0 < reasoning_budget < max_tokens`。达到预算时 shim 补入 `</think>`，再用剩余 token 额度生成正文；自然生成的闭合符保留原 logprob，强制补入的闭合符不参与训练。因此启用预算后，harness 的一次回复内部可能有两次采样。
+
+### Codex 上下文与 compaction
+
+`context_window` 和 `compact_token_limit` 只对 Codex 配方生成配置，分别对应 Codex 顶层的 `model_context_window` 和 `model_auto_compact_token_limit`。它们控制完整交互历史及自动摘要的触发点；`max_tokens` 仍是单次回复上限。`compact_token_limit` 必须小于显式设置的 `context_window`。这三个字段缺省均为 `null`：不会向 Codex 写入新的窗口或阈值，也不限制 compact 次数，旧 YAML 无需修改。无论是否配置次数上限，识别到的 compact 摘要都不参与训练。
+
+Neso Stage 1 的上下文设置可以写成：
+
+```yaml
+context_window: 65536
+compact_token_limit: 57344
+max_compactions: 2
+max_turns: 200  # 所有模型请求的安全上限，包含 compact 请求
+max_tokens: 16384
+reasoning_budget: 8192
+```
+
+`max_compactions` 由 shim 按 session 执行，不是 Codex 的原生字段。达到上限后，下一次 compact 请求直接返回 HTTP 400，不调用 sampler，session 记为 `compaction limit`；已有的环境改动仍照常评分。Stage 2/3 设置 `max_compactions: 0` 即不允许生成摘要。若保留 `compact_token_limit`，它只是上下文耗尽的触发边界，不会产生摘要：
+
+```yaml
+context_window: 65536
+compact_token_limit: 57344
+max_compactions: 0
+```
+
+shim 根据 Codex 的 `x-codex-turn-metadata` 识别 compact 请求，body 的 `client_metadata` 优先于 HTTP header。每次请求在内存记录和 `.trace.jsonl` 中带有：
+
+- `turn`：从 1 开始的原始模型请求序号，包含 compact。
+- `decision_turn_id`：只给正常决策请求编号；compact 为 `null`。
+- `is_compaction`、`compaction_index`：是否为摘要及其序号。
+- `context_segment_id`：初始为 0；摘要属于旧 segment，摘要后的请求进入新 segment。
+
+`.result.json` 另记录 `decision_turns`、`compactions`、`context_segments` 和 `blocked_compactions`；`turns` 仍表示原始请求总数。SwanLab 对应增加 `rollout/decision_turns_mean`、`rollout/compactions`、`rollout/context_segments` 和 `rollout/blocked_compactions`。
+
+compact 摘要的 `response_train_mask` 全为 `false`，其 old logprob 和 advantage 均为零；target 保留真实采样 token 以维持右移对齐，但不产生训练梯度。`trajectory.build_segments` 为每条训练链保留 `trajectory_id`、`context_segment_id` 和 `chain_index`，供后续按原始轨迹聚合跨 compact 的 loss；原有 `trajectory.build` 的返回值保持不变。
 
 ### 从训练好的权重开始新阶段
 

@@ -400,3 +400,58 @@ async def test_first_event_goes_out_before_sampling_ends(tokenizer, monkeypatch)
     assert types[0] == "content_block_start" and types[-1] == "message_stop"
     assert "ping" not in types
     json.loads(rest[-2].split("data: ", 1)[1])["usage"] == {"output_tokens": len(fake.calls[0]["tokens"])}
+
+
+
+def test_codex_compaction_metadata_canonical_body_and_header():
+    key = "x-codex-turn-metadata"
+    compact = json.dumps({"request_kind": "compaction"})
+    normal = json.dumps({"request_kind": "normal"})
+    assert responses.is_compaction_request({"client_metadata": {key: compact}}, {})
+    assert responses.is_compaction_request({}, {key: compact})
+    assert responses.is_compaction_request({"client_metadata": {key: "not json"}}, {key: compact})
+    assert not responses.is_compaction_request({"client_metadata": {key: normal}}, {key: compact})
+    assert not responses.is_compaction_request({"client_metadata": {key: normal}}, {})
+    assert not responses.is_compaction_request({}, {})
+
+
+async def test_compaction_is_masked_segmented_and_limited(tokenizer):
+    shim, fake, client = make(tokenizer, "responses", max_compactions=1)
+    fake.script = ["First decision.", "A compact summary.", "Second decision."]
+    compact = request_sample("responses")
+    compact["client_metadata"] = {
+        "x-codex-turn-metadata": json.dumps({"request_kind": "compaction"})
+    }
+    async with client:
+        assert (await post(client, "responses", request_sample("responses"))).status_code == 200
+        assert (await post(client, "responses", compact)).status_code == 200
+        assert (await post(client, "responses", request_sample("responses"))).status_code == 200
+        blocked = await post(client, "responses", compact)
+        assert blocked.status_code == 400 and "compaction limit" in blocked.json()["detail"]
+        assert (await post(client, "responses", request_sample("responses"))).status_code == 400
+
+    state = shim.sessions[SID]
+    assert (state.decision_turns, state.compactions, state.blocked_compactions) == (2, 1, 1)
+    assert state.compaction_limited is True
+    assert len(fake.calls) == 3
+    requests = shim.close(SID)
+    assert [r["turn"] for r in requests] == [1, 2, 3]
+    assert [r["decision_turn_id"] for r in requests] == [1, None, 2]
+    assert [r["is_compaction"] for r in requests] == [False, True, False]
+    assert [r["compaction_index"] for r in requests] == [0, 1, 1]
+    assert [r["context_segment_id"] for r in requests] == [0, 0, 1]
+    assert not any(requests[1]["response_train_mask"])
+    assert all(requests[0]["response_train_mask"]) and all(requests[2]["response_train_mask"])
+    assert requests[1]["tool_calls"] == []
+
+
+async def test_zero_compactions_rejects_the_first_summary_without_sampling(tokenizer):
+    shim, fake, client = make(tokenizer, "responses", max_compactions=0)
+    compact = request_sample("responses")
+    compact["client_metadata"] = {
+        "x-codex-turn-metadata": json.dumps({"request_kind": "compaction"})
+    }
+    async with client:
+        response = await post(client, "responses", compact)
+        assert response.status_code == 400
+    assert fake.calls == [] and shim.close(SID) == []
