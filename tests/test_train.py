@@ -71,8 +71,9 @@ async def test_each_step_syncs_the_weights_rolls_out_updates_saves_and_logs(toke
     # 每一步都是这个次序：同步权重 → 前向反向 → 优化器走一步 → 存两种档
     assert [c[0] for c in trainer.calls] == ["sync", "forward_backward", "optim_step", "save_weights", "save_state"] * 2
     updates = [c[1:] for c in trainer.calls if c[0] == "forward_backward"]
-    assert [loss_fn for _, loss_fn in updates] == ["importance_sampling"] * 2
-    assert [len(data) for data, _ in updates] == [4, 4]  # 四条链：每个 session 一条
+    assert [loss_fn for _, loss_fn, _ in updates] == ["importance_sampling"] * 2
+    assert [loss_fn_config for _, _, loss_fn_config in updates] == [None] * 2
+    assert [len(data) for data, _, _ in updates] == [4, 4]  # 四条链：每个 session 一条
     assert [c[1] for c in trainer.calls if c[0] == "optim_step"] == [cfg.lr, cfg.lr]
     assert [c[1] for c in trainer.calls if c[0] == "save_weights"] == [f"rondo-step-{step:06d}-sampler" for step in (0, 1)]
     assert [c[1] for c in trainer.calls if c[0] == "save_state"] == [f"rondo-step-{step:06d}-state" for step in (0, 1)]
@@ -150,13 +151,49 @@ def test_thinking_is_loaded_from_config(tmp_path):
     assert config.load(path).thinking is False
 
 
+def test_lora_and_loss_options_are_loaded_from_config(tmp_path):
+    source = smoke_config("pi").path.read_text()
+    source = source.replace("lora_rank: 32", "lora_rank: 64", 1)
+    source = source.replace("loss_fn: importance_sampling", "loss_fn: ppo", 1)
+    source = source.replace(
+        "loss_fn_config: null",
+        "loss_fn_config:\n  clip_low_threshold: 0.8\n  clip_high_threshold: 1.28",
+        1,
+    )
+    (tmp_path / "tasks.py").write_text("tasks = []\n")
+    path = tmp_path / "config.yaml"
+    path.write_text(source)
+
+    cfg = config.load(path)
+    assert cfg.lora_rank == 64
+    assert cfg.loss_fn == "ppo"
+    assert cfg.loss_fn_config == {"clip_low_threshold": 0.8, "clip_high_threshold": 1.28}
+
+
+def test_init_from_is_loaded_and_cannot_be_combined_with_resume(tmp_path):
+    uri = "trio://run_jzqf7lk4ay5f/weights/rondo-step-000059-state"
+    source = smoke_config("pi").path.read_text().replace("init_from: null", f"init_from: {uri}", 1)
+    (tmp_path / "tasks.py").write_text("tasks = []\n")
+    path = tmp_path / "config.yaml"
+    path.write_text(source)
+    assert config.load(path).init_from == uri
+
+    path.write_text(source.replace("resume: null", "resume: runs/old", 1))
+    with pytest.raises(ValueError, match="init_from and resume are mutually exclusive"):
+        config.load(path)
+
+
 async def test_a_new_run_creates_a_lora_trainer_a_run_dir_and_a_new_experiment(tokenizer, tmp_path, monkeypatch):
     monkeypatch.setattr(rollout, "ROOT", tmp_path)
     cfg = offline(smoke_config("pi"), 2)
     cfg.thinking = False
     cfg.model = "Qwen/Qwen3.8-27B"
+    cfg.lora_rank = 64
+    cfg.loss_fn = "ppo"
+    cfg.loss_fn_config = {"clip_low_threshold": 0.8, "clip_high_threshold": 1.28}
     cfg.save_every = 0  # 不按步存档：只有最后一步存一次
-    service = FakeService(FakeTrainer(tokenizer, [script, script], model_id=cfg.model))
+    trainer = FakeTrainer(tokenizer, [script, script], model_id=cfg.model)
+    service = FakeService(trainer)
     monkeypatch.setattr(trio, "ServiceClient", lambda: service)
     steps = stub_rollout(monkeypatch, [1.0, 0.0])
     served = []
@@ -164,13 +201,37 @@ async def test_a_new_run_creates_a_lora_trainer_a_run_dir_and_a_new_experiment(t
     inits, _ = record_swanlab(monkeypatch)
     await train.main(cfg)
 
-    assert service.created == [("lora", "Qwen/Qwen3.8-27B")]
+    assert service.created == [("lora", "Qwen/Qwen3.8-27B", 64)]
+    updates = [c[1:] for c in trainer.calls if c[0] == "forward_backward"]
+    assert [loss_fn for _, loss_fn, _ in updates] == ["ppo"] * 2
+    assert [loss_fn_config for _, _, loss_fn_config in updates] == [cfg.loss_fn_config] * 2
     assert [(shim.model, shim.thinking) for shim in served] == [(cfg.model, False)]
     [run_dir] = (tmp_path / "runs").iterdir()
     assert steps == [0, 1] and all((run_dir / f"step-{step:04d}").is_dir() for step in steps)
     assert [json.loads(line)["step"] for line in (run_dir / "checkpoints.jsonl").read_text().splitlines()] == [1]
     assert inits == [{"config": cfg.path, "mode": "disabled", "project": "rondo-test"}]
     assert not swanlab.has_run()  # 训练结束，实验关掉了
+
+
+async def test_a_new_run_loads_checkpoint_weights_without_resuming(tokenizer, tmp_path, monkeypatch):
+    monkeypatch.setattr(rollout, "ROOT", tmp_path)
+    cfg = offline(smoke_config("pi"), 1)
+    cfg.init_from = "trio://run_jzqf7lk4ay5f/weights/rondo-step-000059-state"
+    trainer = FakeTrainer(tokenizer, [script])
+    service = FakeService(trainer)
+    monkeypatch.setattr(trio, "ServiceClient", lambda: service)
+    steps = stub_rollout(monkeypatch, [1.0, 0.0])
+    inits, _ = record_swanlab(monkeypatch)
+
+    await train.main(cfg)
+
+    assert service.created == [("init", cfg.init_from)]
+    assert steps == [0]
+    [run_dir] = (tmp_path / "runs").iterdir()
+    assert (run_dir / "step-0000").is_dir()
+    assert [json.loads(line)["step"] for line in (run_dir / "checkpoints.jsonl").read_text().splitlines()] == [0]
+    assert inits == [{"config": cfg.path, "mode": "disabled", "project": "rondo-test"}]
+    assert not swanlab.has_run()
 
 
 async def test_a_new_run_rejects_a_different_remote_base_before_rollout(tokenizer, tmp_path, monkeypatch):

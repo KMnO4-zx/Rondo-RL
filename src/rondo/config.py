@@ -6,6 +6,9 @@ from pathlib import Path
 
 import yaml
 
+DEFAULT_MODEL = "Qwen/Qwen3.5-4B:peft:256k"  # 合并前固定使用的模型；兼容没有 model 字段的旧 YAML
+
+
 @dataclass
 class TrainConfig:
     path: Path  # 这份 config.yaml
@@ -29,12 +32,21 @@ class TrainConfig:
     thinking: bool = True  # Qwen chat template 是否开启思考；训练和评测共用
     reasoning_budget: int | None = None  # 思考 token 上限；必须小于 max_tokens，null 表示不主动闭合
     mcp: dict | None = None  # 可选远程 MCP：{名字: {url, headers}}；task["mcp"] 可覆盖
+    init_from: str | None = None  # 从 Train checkpoint 加载权重，开始新的训练；不恢复优化器和步数
+    lora_rank: int = 32  # 从基座新建 LoRA 时的 rank；从 checkpoint 初始化或续训时由 checkpoint 决定
+    loss_fn: str = "importance_sampling"  # PyTRIO 内置策略损失函数
+    loss_fn_config: dict | None = None  # 原样传给 PyTRIO；null 表示使用该 loss 的默认参数
+
+    def __post_init__(self):
+        if self.init_from and self.resume:
+            raise ValueError("init_from and resume are mutually exclusive")
 
 
 def load(path) -> TrainConfig:
     """读一份 config.yaml。tasks 指向例子目录里的一个 .py 文件，取它的 tasks 列表。"""
     path = Path(path).resolve()
     cfg = yaml.safe_load(path.read_text())
+    cfg.setdefault("model", DEFAULT_MODEL)
     cfg["path"] = path
     cfg["tasks"] = runpy.run_path(str(path.parent / cfg["tasks"]))["tasks"]
     return TrainConfig(**cfg)

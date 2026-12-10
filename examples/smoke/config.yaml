@@ -20,9 +20,13 @@ top_p: 1.0
 timeout: 600 # 一个 session 最多跑多少秒
 eval_timeout: 300 # 评分最多跑多少秒
 
+lora_rank: 32 # 从基座新建 LoRA 时的 rank；从 checkpoint 初始化或续训由 checkpoint 决定
+loss_fn: importance_sampling # importance_sampling / ppo / cispo / dro
+loss_fn_config: null # 所选 loss 的 PyTRIO 参数；null 表示默认
 lr: 4.0e-5 # LoRA + Adam 下的量级，和 swegym_grpo 一样
 save_every: 1 # 每隔多少 step 存一次档；0 表示只在最后一步存
-resume: null # 填上次的 runs/<时间> 目录就从断点接着训
+init_from: null # 可选 Train checkpoint URI：加载权重，从 step 0 开始新训练，不恢复优化器
+resume: null # 填上次的 runs/<时间> 目录就从断点接着训；与 init_from 互斥
 
 swanlab: # 原样展开成 swanlab.init 的关键字参数；不想上传就把 mode 改成 offline（先存本地）或 disabled
   project: rondo-rl

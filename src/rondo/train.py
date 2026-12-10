@@ -76,7 +76,9 @@ async def loop(cfg, trainer, shim: Shim, run, run_dir: Path, first_step: int) ->
         data, metrics = trajectory.build(sessions, len(shim.tokenizer))
         remote = {}
         if data:  # 各组的 reward 都相同时 advantage 全为 0，没有可训练的样本：这一步不更新
-            out = await (await trainer.forward_backward_async(data, loss_fn="importance_sampling"))
+            out = await (await trainer.forward_backward_async(
+                data, loss_fn=cfg.loss_fn, loss_fn_config=cfg.loss_fn_config
+            ))
             opt = await (await trainer.optim_step_async(trio.AdamParams(learning_rate=cfg.lr)))
             remote = {f"train/{k}": v for k, v in out.metrics.items()}
             remote |= {f"opt/{k}": v for k, v in opt.metrics.items()}
@@ -111,7 +113,7 @@ async def loop(cfg, trainer, shim: Shim, run, run_dir: Path, first_step: int) ->
 
 
 async def main(cfg) -> None:
-    """新训：建一个 LoRA 任务、开一个新的 SwanLab 实验。续训：从最近一次存档恢复，接着上次的实验往下记。"""
+    """新训：从基座或 init_from checkpoint 建 trainer，开新的 SwanLab 实验。续训：恢复最近存档，接着上次的实验往下记。"""
     # Ctrl+C → 取消 main 任务，session 的 finally 靠这个收容器，cli() 把它变成退出码 130。
     # 不靠 asyncio 和 SwanLab 默认那一套（抛 KeyboardInterrupt）：进程要是带着"忽略 SIGINT"启动
     # （脚本里用 & 放到后台就是这样），它们一个不装 handler，一个收尾后把 SIGINT 还原成忽略，Ctrl+C 就没用了。
@@ -134,7 +136,10 @@ async def main(cfg) -> None:
     else:
         run_dir = new_run_dir()
         run = swanlab.init(config=cfg.path, **cfg.swanlab)
-        trainer = await service.create_lora_training_client_async(cfg.model)
+        if cfg.init_from:
+            trainer = await service.create_training_client_from_state_async(cfg.init_from)
+        else:
+            trainer = await service.create_lora_training_client_async(cfg.model, rank=cfg.lora_rank)
         first_step = 0
     assert trainer.model_id == cfg.model, f"model mismatch: config={cfg.model}, trainer={trainer.model_id}"
     print(f"run dir: {run_dir}\nPyTRIO base model: {trainer.model_id}", flush=True)

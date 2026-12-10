@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]  # 仓库根目录
 HARNESSES = ROOT / "harnesses"
 MOUNT = "/opt/rondo"  # harnesses/ 在容器里的位置
 SHIM = "http://host.docker.internal:9000"  # 容器看得到的 shim 地址
-MODEL = "qwen3.5-4b"  # harness 看到的模型名
+MODEL = "Rondo-Model"  # harness 请求里的统一标签；实际模型由 shim 的 PyTRIO sampler 决定
 NODE = "v22.20.0"
 NODE24 = "v24.22.3"  # DeepSeek Harness 要求 Node >= 24.9；Codex 的启动器和 pi 用的 Node 22 留在 22 上不动
 OPENCODE = "1.19.6"  # 和 harnesses/package.json 里 pin 的 opencode-linux-x64 同一个版本（test_harness.py 核对）
