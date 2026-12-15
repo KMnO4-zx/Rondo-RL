@@ -28,7 +28,7 @@ temperature: 1.0                 # 采样温度
 top_p: 1.0                       # nucleus sampling 概率阈值
 top_k: -1                        # top-k；-1 禁用
 stop_token_ids: null             # 除内置 248046 外额外的 stop token id 列表
-timeout: 2400                    # 单 session 秒数；超时不评分，reward 为 0
+timeout: 2400                    # 单 session 秒数；普通任务超时 reward 为 0，Neso 保留进度奖励
 eval_timeout: 1200               # 单 session 评分秒数
 mcp: null                        # 可选远程 MCP，格式见下文；task["mcp"] 可覆盖
 
@@ -85,7 +85,7 @@ reasoning_budget: 8192
 
 ### Codex 上下文与 compaction
 
-`context_window` 和 `compact_token_limit` 只对 Codex 配方生成配置，分别对应 Codex 顶层的 `model_context_window` 和 `model_auto_compact_token_limit`。它们控制完整交互历史及自动摘要的触发点；`max_tokens` 仍是单次回复上限。`compact_token_limit` 必须小于显式设置的 `context_window`。这三个字段缺省均为 `null`：不会向 Codex 写入新的窗口或阈值，也不限制 compact 次数，旧 YAML 无需修改。无论是否配置次数上限，识别到的 compact 摘要都不参与训练。
+`context_window` 对应 Codex 顶层的 `model_context_window`，shim 也用它限制每次采样的 prompt 与输出总长度：思考结束后的第二次采样只使用实际剩余 token 额度，额度为 0 时不再请求 sampler。`compact_token_limit` 对应 `model_auto_compact_token_limit`，控制自动摘要的触发点；`max_tokens` 仍是单次回复上限。`compact_token_limit` 必须小于显式设置的 `context_window`。这些字段缺省均为 `null`：不会向 Codex 写入新的窗口或阈值，不在本地限制采样总长度，也不限制 compact 次数，旧 YAML 无需修改。无论是否配置次数上限，识别到的 compact 摘要都不参与训练。
 
 Neso Stage 1 的上下文设置可以写成：
 
@@ -128,6 +128,8 @@ resume: null
 ```
 
 `resume` 则用于 Rondo 断点续训，恢复模型、优化器、训练步数和原 SwanLab 实验。`init_from` 与 `resume` 同时设置会在配置加载时直接报错。
+
+Neso 基础设施失败产生的 0-turn 轨迹不参与组内 advantage 或训练。
 
 ## 优化 batch 与阶段日志
 

@@ -329,6 +329,31 @@ async def test_reasoning_budget_preserves_a_naturally_sampled_close(tokenizer):
     assert record["forced_close"] is False
 
 
+async def test_second_sampling_call_uses_only_the_remaining_context(tokenizer):
+    reasoning = [2, 3, 4, 5]
+    answer = [6, 7, template.IM_END]
+    sampler = BudgetSampler([(reasoning, "length"), (answer, "stop")])
+    shim = Shim(sampler, tokenizer, model=MODEL, max_tokens=20, reasoning_budget=8, context_window=110)
+    session = shim.open(SID)
+
+    await shim.sample(session, [1] * 100, chat, None)
+
+    assert [call["params"].max_tokens for call in sampler.calls] == [8, 5]
+
+
+async def test_no_second_sampling_call_when_context_is_exhausted(tokenizer):
+    sampler = BudgetSampler([([2, 3, 4, 5], "length")])
+    shim = Shim(sampler, tokenizer, model=MODEL, max_tokens=20, reasoning_budget=8, context_window=105)
+    session = shim.open(SID)
+
+    await shim.sample(session, [1] * 100, chat, None)
+    [record] = shim.close(SID)
+
+    assert len(sampler.calls) == 1
+    assert sampler.calls[0]["params"].max_tokens == 4
+    assert record["stop_reason"] == "length" and record["forced_close"] is True
+
+
 def test_reasoning_budget_requires_room_for_the_answer(tokenizer):
     with pytest.raises(AssertionError):
         Shim(None, tokenizer, model=MODEL, max_tokens=8192, reasoning_budget=8192)

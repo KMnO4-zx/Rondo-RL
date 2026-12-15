@@ -1,5 +1,7 @@
 """trajectory.py：找链 → 序列与对齐 → reward 变成组内 advantage；产出的 Datum 过一遍 SDK 自己的校验。"""
 
+import pytest
+
 from rondo import trajectory
 
 
@@ -121,6 +123,32 @@ def test_training_data_passes_the_sdks_validation_and_batching(tokenizer):
     assert list(payload.data[0].logprobs) == [0.0, -1.0, -1.0, -1.0, 0.0, 0.0, -1.0, -1.0]
     assert list(payload.data[0].advantages) == [0.0, 0.5, 0.5, 0.5, 0.0, 0.0, 0.5, 0.5]
 
+
+
+def test_robot_zero_request_sessions_do_not_pollute_advantages():
+    high = {
+        "sid": "high", "task": "t", "reward": 0.5, "decision_turns": 1,
+        "requests": [request([1], [2]) | {"decision_turn_id": 1}],
+        "progress_history": [0.0, 0.0], "peak_progress": 0.0, "task_success": False,
+    }
+    low = {
+        "sid": "low", "task": "t", "reward": 0.0, "decision_turns": 1,
+        "requests": [request([3], [4]) | {"decision_turn_id": 1}],
+        "progress_history": [0.0, 0.0], "peak_progress": 0.0, "task_success": False,
+    }
+    invalid = {
+        "sid": "invalid", "task": "t", "reward": 0.9, "decision_turns": 0,
+        "requests": [], "progress_history": [0.3], "peak_progress": 0.3, "task_success": False,
+    }
+
+    segments, metrics = trajectory.build_segments([high, low, invalid], vocab=100)
+
+    assert [segment.trajectory_id for segment in segments] == ["high", "low"]
+    assert [values(segment.datum, "advantages") for segment in segments] == [
+        pytest.approx([2**-0.5]), pytest.approx([-(2**-0.5)]),
+    ]
+    empty, empty_metrics = trajectory.build_segments([invalid], vocab=100)
+    assert empty == [] and empty_metrics["trajectory/requests_per_session"] == 0
 
 
 def test_compaction_segments_keep_their_trajectory_and_mask_the_summary():

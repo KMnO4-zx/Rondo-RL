@@ -11,6 +11,7 @@ import json
 import random
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import mean, pstdev
 
@@ -100,7 +101,7 @@ async def session(item: dict, cfg, shim: Shim, out_dir: Path, semaphore) -> dict
                 robot_result = await robot_session.finalize()
                 success = robot_result["task_success"] and not timed_out
                 progress = robot_result["peak_progress"] if cfg.trajectory_progress == "peak" else robot_result["progress_history"][-1]
-                reward = 0.0 if timed_out else neso.trajectory_reward(success, state.decision_turns, progress, cfg)
+                reward = neso.trajectory_reward(success, state.decision_turns, progress, cfg)
                 robot_result["task_success"] = success
                 (out_dir / f"{sid}.outcome.json").write_text(json.dumps(robot_result, ensure_ascii=False, indent=2))
             else:
@@ -144,6 +145,10 @@ async def run(cfg, shim: Shim, step: int, out_dir: Path, position: int = 0, pick
     """一步的 rollout：tasks_per_step 道题，每道题 sessions_per_task 个 session。返回每个 session 一条的结果。
     picked 给定就用给定的题（训练按打乱顺序每步切一块）；不给就随机抽（standalone rollout / 评测）。"""
     out_dir.mkdir(parents=True, exist_ok=True)
+    # 每个运行中的 harness 占一个阻塞线程，机器人控制调用还需要独立线程。
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=max(32, 2 * cfg.concurrency))
+    )
     robot_tasks = ["robot" in task for task in cfg.tasks]
     assert all(robot_tasks) == any(robot_tasks), "robot and filesystem tasks cannot share one rollout config"
     if any(robot_tasks):
@@ -277,6 +282,7 @@ def main() -> None:
         sampler.get_tokenizer(),
         model=sampler.model_id,
         max_tokens=cfg.max_tokens,
+        context_window=cfg.context_window,
         temperature=cfg.temperature,
         top_p=cfg.top_p,
         top_k=cfg.top_k,

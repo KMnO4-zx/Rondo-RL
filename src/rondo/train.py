@@ -126,6 +126,8 @@ async def loop(cfg, trainer, shim: Shim, run, run_dir: Path, first_step: int) ->
         )
         batches = trajectory.optimization_segment_batches(segments, cfg.optimization_batch_size)
         data = [segment.datum for batch in batches for segment in batch]
+        if cfg.neso and not any(session["requests"] for session in sessions):
+            raise RuntimeError("Neso rollout produced no model requests")
         remote = {}
         train_rows, opt_rows, records = [], [], []
         for index, batch_segments in enumerate(batches):
@@ -247,6 +249,7 @@ async def main(cfg) -> None:
         trainer.get_tokenizer(),
         model=cfg.model,
         max_tokens=cfg.max_tokens,
+        context_window=cfg.context_window,
         temperature=cfg.temperature,
         top_p=cfg.top_p,
         top_k=cfg.top_k,

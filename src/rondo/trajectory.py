@@ -123,11 +123,13 @@ def build_segments(
     advantage_std_floor: float = 0.01, progress_weight: float = 0.5,
 ) -> tuple[list[TrajectorySegment], dict]:
     """一步的所有 session → 带原轨迹归属的训练链；Neso 额外使用 pooled turn advantage。"""
-    groups: dict[str, list[dict]] = {}
-    for session in sessions:
-        groups.setdefault(session["task"], []).append(session)
     robot_mode = "progress_history" in sessions[0]
     assert all(("progress_history" in session) == robot_mode for session in sessions)
+    # 服务失效等基础设施失败产生的空轨迹不参与组内基线和训练。
+    training_sessions = [session for session in sessions if session["requests"]] if robot_mode else sessions
+    groups: dict[str, list[dict]] = {}
+    for session in training_sessions:
+        groups.setdefault(session["task"], []).append(session)
     advantages: dict[int, float | dict[int, float]] = {}
     for group in groups.values():
         if robot_mode:
@@ -143,7 +145,7 @@ def build_segments(
                 advantages[id(session)] = session["reward"] - center
 
     data, metrics = [], {"trajectory/chains": 0, "trajectory/breaks": 0, "trajectory/outside_vocab": 0, "trajectory/trainable_tokens": 0}
-    for session_index, session in enumerate(sessions):
+    for session_index, session in enumerate(training_sessions):
         split = chains(session["requests"])
         metrics["trajectory/chains"] += len(split)
         metrics["trajectory/breaks"] += max(len(split) - 1, 0)
@@ -164,10 +166,10 @@ def build_segments(
             metrics["trajectory/trainable_tokens"] += sum(
                 sum(train_mask(r)) for chain in kept for r in chain
             )
-    turns = [len(session["requests"]) for session in sessions]
+    turns = [len(session["requests"]) for session in training_sessions]
     links = sum(turns) - sum(t > 0 for t in turns)
     return data, metrics | {
-        "trajectory/requests_per_session": sum(turns) / len(turns),
+        "trajectory/requests_per_session": sum(turns) / len(turns) if turns else 0,
         "trajectory/continuation_rate": 1 - metrics["trajectory/breaks"] / max(1, links),
     }
 

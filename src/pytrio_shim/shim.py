@@ -56,6 +56,7 @@ class Shim:
     tokenizer: object
     model: str  # PyTRIO 上的模型名
     max_tokens: int = 8192
+    context_window: int | None = None  # 单次采样 prompt + 输出的总 token 上限；None 不在本地限长
     temperature: float = 1.0
     top_p: float = 1.0
     top_k: int = -1
@@ -128,14 +129,24 @@ class Shim:
 
     async def generate(self, prompt: multimodal.RenderedPrompt) -> Generation:
         if self.reasoning_budget is None:
-            seq, sample = await self.sample_call(prompt, self.params)
+            params = self.params
+            if self.context_window is not None:
+                available = self.context_window - len(prompt)
+                params = params.model_copy(update={"max_tokens": min(params.max_tokens, available)})
+            assert params.max_tokens > 0, "prompt leaves no generation budget"
+            seq, sample = await self.sample_call(prompt, params)
             return Generation(
                 list(seq.tokens), list(seq.logprobs), seq.stop_reason, [True] * len(seq.tokens), samples=[sample]
             )
         samples = []
+        first_budget = self.reasoning_budget
+        if self.context_window is not None:
+            # 思考达到上限时还要补一个 </think>，不能占满全部剩余上下文。
+            first_budget = min(first_budget, self.context_window - len(prompt) - 1)
+        assert first_budget > 0, "prompt leaves no generation budget"
         first_params = self.params.model_copy(
             update={
-                "max_tokens": self.reasoning_budget,
+                "max_tokens": first_budget,
                 "stop": [self.think_end, template.IM_END],
             }
         )
@@ -161,6 +172,10 @@ class Shim:
             forced_close = first.stop_reason == "length"
 
         remaining = self.max_tokens - len(tokens)
+        if self.context_window is not None:
+            remaining = min(remaining, self.context_window - len(prompt) - len(tokens))
+        if remaining <= 0:
+            return Generation(tokens, logprobs, "length", train_mask, reasoning_tokens, forced_close, samples)
         second_params = self.params.model_copy(update={"max_tokens": remaining})
         second, sample = await self.sample_call(prompt.extend(tokens), second_params)
         samples.append(sample)
